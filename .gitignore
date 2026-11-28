@@ -31,3 +31,5 @@ node_modules/
 venv/
 uploads/
 __pycache__/
+
+frontend/fe-pkg/
