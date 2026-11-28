@@ -9,6 +9,7 @@ import { AdminPermanentDeleteDialog } from "@/components/admin/admin-permanent-d
 import { ProductDescriptionField } from "@/components/admin/product-description-field";
 import { Button } from "@/components/ui/button";
 import { MediaImage as Image } from "@/components/ui/media-image";
+import { runLimited } from "@/lib/image-upload";
 import { archiveAdminProduct, createAdminProduct, getAdminProduct, listAdminCategories, listAdminProducts, updateAdminProduct, uploadAdminProductImage } from "@/lib/api/catalog";
 import type { CategoryDetail, ProductAdmin, ProductCondition } from "@/lib/api/types";
 
@@ -80,6 +81,7 @@ export function AdminProductEditor({ productId }: { productId?: string }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [uploadProgress, setUploadProgress] = useState("");
 
   useEffect(() => {
     listAdminCategories().then((rows) => {
@@ -122,16 +124,22 @@ export function AdminProductEditor({ productId }: { productId?: string }) {
     if (!files?.length) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const added: Array<{ image_url: string; alt_text: string; sort_order: number; is_primary: boolean }> = [];
-      for (const file of Array.from(files)) {
-        if (!file.type.startsWith("image/")) throw new Error("Choose image files only.");
-        const uploaded = await uploadAdminProductImage(file);
-        added.push({ image_url: uploaded.image_url, alt_text: name || file.name, sort_order: gallery.length + added.length, is_primary: gallery.length === 0 && added.length === 0 });
-      }
+      const list = Array.from(files);
+      if (list.some((file) => !file.type.startsWith("image/"))) throw new Error("Choose image files only.");
+      // Up to three photos upload at once; each is resized in the browser first.
+      const percents = list.map(() => 0);
+      let done = 0;
+      const report = () => setUploadProgress(`Uploading ${done} of ${list.length} done (${Math.round(percents.reduce((sum, value) => sum + value, 0) / list.length)}%)…`);
+      report();
+      const added = await runLimited(list, 3, async (file, index) => {
+        const uploaded = await uploadAdminProductImage(file, (percent) => { percents[index] = percent; report(); });
+        done += 1; report();
+        return { image_url: uploaded.image_url, alt_text: name || file.name, sort_order: gallery.length + index, is_primary: gallery.length === 0 && index === 0 };
+      });
       setGallery((current) => [...current, ...added.map((image, index) => ({ ...image, sort_order: current.length + index, is_primary: current.length === 0 && index === 0 }))]);
       setNotice(`${added.length} image${added.length === 1 ? "" : "s"} uploaded. Save the product to update its gallery.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not upload images."); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setUploadProgress(""); }
   }
 
   function addPresetPhoto(file: string, label: string) {
@@ -266,6 +274,7 @@ export function AdminProductEditor({ productId }: { productId?: string }) {
       <section className="space-y-4 border border-line p-4">
         <div><h2 className="text-sm font-medium">Product photo gallery</h2><p className="mt-1 text-xs text-ink-muted">Upload JPG, PNG, or WebP photos (up to 8 MB each). Select a cover photo, remove unwanted photos, then save.</p></div>
         <label className="inline-flex cursor-pointer items-center border border-line-strong px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:border-ink">Add photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" disabled={busy} onChange={(event) => { void uploadImages(event.target.files); event.currentTarget.value = ""; }} /></label>
+        {uploadProgress ? <p role="status" className="text-sm text-ink-muted">{uploadProgress}</p> : null}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{gallery.map((image, index) => <div key={`${image.image_url}-${index}`} className="border border-line p-2"><div className="relative aspect-[4/5] bg-paper-alt"><Image src={image.image_url} alt={image.alt_text ?? name} fill sizes="25vw" className="object-contain" /></div><div className="mt-2 flex items-center justify-between gap-2 text-xs"><label className="flex items-center gap-1"><input type="radio" name="primary-image" checked={image.is_primary} onChange={() => setGallery((current) => current.map((entry, i) => ({ ...entry, is_primary: i === index })))} /> Cover</label><button type="button" className="text-danger underline" onClick={() => setGallery((current) => current.filter((_, i) => i !== index).map((entry, i) => ({ ...entry, sort_order: i, is_primary: entry.is_primary || i === 0 })))}>Remove</button></div></div>)}</div>
         <details><summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-ink-muted">Add one of the existing sample photos</summary><div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">{PHOTOS.map(([file, label]) => <button key={file} type="button" onClick={() => addPresetPhoto(file, label)} className="border border-line p-2 text-left hover:border-gold-deep"><div className="relative aspect-[4/5] bg-paper-alt"><Image src={imageUrl(file)} alt={label} fill sizes="25vw" className="object-contain" /></div><span className="mt-2 block text-xs">Add {label}</span></button>)}</div></details>
       </section>

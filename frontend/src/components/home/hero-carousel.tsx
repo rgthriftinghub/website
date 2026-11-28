@@ -17,13 +17,22 @@ import Image from "next/image";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 
 import { ButtonLink } from "@/components/ui/button";
-import { HERO_SLIDES } from "@/lib/editorial";
+import { HERO_SLIDES, type HeroSlide } from "@/lib/editorial";
 import { cn } from "@/lib/utils";
 
 const AUTO_ADVANCE_MS = 6500;
 
-export function HeroCarousel({ images = [] }: { images?: { src: string; alt: string }[] }) {
-  const slides = HERO_SLIDES.map((slide, slideIndex) => ({
+export function HeroCarousel({
+  images = [],
+  slides: editedSlides,
+  secondaryCta = "This week’s arrivals",
+}: {
+  images?: { src: string; alt: string }[];
+  /** Slides with admin-edited texts and images already applied. */
+  slides?: HeroSlide[];
+  secondaryCta?: string;
+}) {
+  const slides = editedSlides ?? HERO_SLIDES.map((slide, slideIndex) => ({
     ...slide,
     ...(images[slideIndex] ?? {}),
   }));
@@ -164,7 +173,7 @@ export function HeroCarousel({ images = [] }: { images?: { src: string; alt: str
                         size="lg"
                         className="h-10 min-w-0 w-full justify-center gap-1 border border-paper/35 bg-transparent px-2 py-2 text-[9px] leading-tight tracking-[0.06em] whitespace-normal text-paper hover:bg-paper hover:text-ink sm:h-13 sm:w-auto sm:justify-start sm:gap-2 sm:px-8 sm:py-0 sm:text-sm sm:tracking-[0.14em]"
                       >
-                        This week&rsquo;s arrivals
+                        {secondaryCta}
                       </ButtonLink>
                     </div>
                   </div>

@@ -1,9 +1,9 @@
 """Checkout endpoints."""
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
 from sqlalchemy.orm import Session
 
-from app.api.v1.dependencies import get_current_user
+from app.api.v1.dependencies import get_current_user, get_current_user_optional
 from app.core.rate_limit import limit_guest_checkout
 from app.core.config import get_settings
 from app.db.session import get_db
@@ -53,6 +53,7 @@ def read_checkout_config(db: Session = Depends(get_db)) -> CheckoutConfig:
 )
 def place_order(
     payload: CheckoutRequest,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> OrderRead:
@@ -62,7 +63,7 @@ def place_order(
     under row locks, and the bag is emptied — all in one transaction that rolls
     back completely on any failure. The request body carries no monetary value.
     """
-    order = order_service.place_order(db, user, payload)
+    order = order_service.place_order(db, user, payload, background_tasks=background_tasks)
     return OrderRead.model_validate(order)
 
 
@@ -77,13 +78,22 @@ def preview_guest_cart(
     "/guest",
     response_model=OrderRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Place a Cash on Delivery order without an account",
+    summary="Place an order without an account",
 )
 def place_guest_order(
     payload: GuestCheckoutRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
+    user: User | None = Depends(get_current_user_optional),
     db: Session = Depends(get_db),
 ) -> OrderRead:
-    limit_guest_checkout(request)
-    order = order_service.place_guest_order(db, payload)
+    """No token needed. Validated, rate limited, and priced on the server.
+
+    A signed-in shopper who uses this form still gets the order on their account.
+    """
+    if user is None:
+        limit_guest_checkout(request)
+    order = order_service.place_guest_order(
+        db, payload, user=user, background_tasks=background_tasks
+    )
     return OrderRead.model_validate(order)

@@ -51,6 +51,7 @@ from app.models.review import ProductReview
 from app.models.returns import ReturnRequest
 from app.models.sale import Sale, SaleTarget
 from app.models.store_content import StoreContent
+from app.models.homepage_content import HomepageContent
 from app.models.shipping import BankAccount, Shipment, ShipmentEvent, ShippingMethod
 from app.models.user import User
 from app.models.variant import ProductVariant
@@ -70,6 +71,7 @@ __all__ = [
     "Sale",
     "SaleTarget",
     "StoreContent",
+    "HomepageContent",
     "SaleTargetType",
     "SaleType",
     "StaffPermissionGrant",

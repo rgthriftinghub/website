@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import logging
 import smtplib
+import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
 from typing import Protocol
 
 from app.core.config import get_settings
@@ -28,6 +30,7 @@ class EmailMessagePayload:
     subject: str
     html_body: str
     text_body: str
+    reply_to: str | None = None
 
 
 class EmailTransport(Protocol):
@@ -59,11 +62,11 @@ class LoggingEmailTransport:
 
 
 class SmtpEmailTransport:
-    """Real SMTP delivery.
+    """Real SMTP delivery (Hostinger: smtp.hostinger.com, 465 SSL or 587 STARTTLS).
 
-    Only selected when EMAIL_PROVIDER=smtp, which the settings validator already
-    requires SMTP_HOST for. Failures are logged and reported as not-sent; they
-    never propagate into the order flow that triggered them.
+    Selected when EMAIL_PROVIDER=smtp, or automatically once SMTP_HOST is set.
+    `send` logs failures and reports not-sent; it never raises into the order
+    flow. `deliver` raises, so the test-email script can show the real error.
     """
 
     name = "smtp"
@@ -73,38 +76,70 @@ class SmtpEmailTransport:
         settings = get_settings()
         return bool(settings.smtp_host)
 
-    def send(self, message: EmailMessagePayload) -> bool:
+    @staticmethod
+    def build_message(message: EmailMessagePayload) -> EmailMessage:
         settings = get_settings()
-        if not settings.smtp_host:
-            logger.error("SMTP transport selected but SMTP_HOST is not set")
-            return False
-
         email = EmailMessage()
-        email["From"] = f"{settings.email_from_name} <{settings.email_from_address}>"
+        email["From"] = formataddr((settings.email_from_name, settings.mail_sender_address))
         email["To"] = message.to
         email["Subject"] = message.subject
+        email["Date"] = formatdate(localtime=True)
+        domain = settings.mail_sender_address.rpartition("@")[2] or None
+        email["Message-ID"] = make_msgid(domain=domain)
+        if message.reply_to:
+            email["Reply-To"] = message.reply_to
         email.set_content(message.text_body)
         email.add_alternative(message.html_body, subtype="html")
+        return email
 
-        try:
-            with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
-                if settings.smtp_use_tls:
-                    server.starttls()
+    @staticmethod
+    def _open(host: str, port: int, timeout: int) -> smtplib.SMTP:
+        context = ssl.create_default_context()
+        if port == 465:
+            return smtplib.SMTP_SSL(host, port, timeout=timeout, context=context)
+        server = smtplib.SMTP(host, port, timeout=timeout)
+        if get_settings().smtp_use_tls:
+            server.starttls(context=context)
+        return server
+
+    def deliver(self, message: EmailMessagePayload) -> None:
+        settings = get_settings()
+        if not settings.smtp_host:
+            raise RuntimeError("SMTP_HOST is not set")
+        email = self.build_message(message)
+        ports = [settings.smtp_port]
+        if settings.smtp_port == 465:
+            ports.append(587)  # fallback when the SSL port is blocked
+
+        last_error: Exception | None = None
+        for port in ports:
+            try:
+                server = self._open(settings.smtp_host, port, settings.smtp_timeout_seconds)
+            except (OSError, smtplib.SMTPException) as exc:
+                last_error = exc
+                logger.warning("SMTP connect to %s:%s failed: %s", settings.smtp_host, port, exc)
+                continue
+            with server:
                 if settings.smtp_username and settings.smtp_password:
                     server.login(settings.smtp_username, settings.smtp_password)
                 server.send_message(email)
+            return
+        assert last_error is not None
+        raise last_error
+
+    def send(self, message: EmailMessagePayload) -> bool:
+        try:
+            self.deliver(message)
         except Exception:
             # Credentials are never included in the log record.
-            logger.exception("SMTP delivery failed for %s", message.to)
+            logger.exception("SMTP delivery failed to=%s subject=%r", message.to, message.subject)
             return False
-
         logger.info("email sent to=%s subject=%r", message.to, message.subject)
         return True
 
 
 def build_email_transport() -> EmailTransport:
-    settings = get_settings()
-    if settings.email_provider == "smtp":
+    if get_settings().email_transport_name == "smtp":
         return SmtpEmailTransport()
     return LoggingEmailTransport()
 

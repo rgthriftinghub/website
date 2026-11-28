@@ -62,6 +62,16 @@ def _ensure_test_database() -> str | None:
 _SKIP_REASON = _ensure_test_database()
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limits() -> Iterator[None]:
+    """In-memory rate-limit buckets are process-wide; clear them between tests."""
+    from app.core import rate_limit
+
+    for bucket in (rate_limit._events, rate_limit._checkout_events, rate_limit._auth_events):
+        bucket.clear()
+    yield
+
+
 @pytest.fixture(scope="session")
 def engine():
     if _SKIP_REASON:

@@ -1,9 +1,12 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { AdminCategoryDeleteDialog } from "@/components/admin/admin-category-delete-dialog";
 import { Badge } from "@/components/ui/badge";
+import { ButtonLink } from "@/components/ui/button";
 import { MediaImage as Image } from "@/components/ui/media-image";
 import { createAdminCategory, createAdminSubcategory, listAdminBrands, listAdminCategories } from "@/lib/api/catalog";
 import type { Brand, CategoryDetail } from "@/lib/api/types";
@@ -44,6 +47,18 @@ export function AdminTaxonomy({ view }: { view: View }) {
         else setBrands(result as Brand[]);
       })
       .catch(() => setError(`Could not load ${view}.`));
+  }, [view]);
+
+  useEffect(() => {
+    if (view !== "categories") return;
+    const createdName = sessionStorage.getItem("createdCategory");
+    if (createdName) {
+      const timer = window.setTimeout(() => {
+        setNotice(`Category “${createdName}” added.`);
+        sessionStorage.removeItem("createdCategory");
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
   }, [view]);
 
   const loading = view === "categories" ? categories === null : brands === null;
@@ -103,6 +118,12 @@ export function AdminTaxonomy({ view }: { view: View }) {
         <h1 className="mt-2 text-3xl">{copy.title}</h1>
         <p className="mt-2.5 max-w-2xl text-sm text-ink-muted">{copy.blurb}</p>
         {view === "categories" ? <p className="mt-2 text-xs text-stone">Add a category here, then choose it while adding a product.</p> : null}
+        {view === "categories" ? (
+          <ButtonLink href="/admin/categories/new" size="sm" className="mt-4">
+            <Plus className="size-3.5" aria-hidden />
+            Add new category
+          </ButtonLink>
+        ) : null}
       </header>
 
       {error ? <p className="mt-6 text-sm text-danger">{error}</p> : null}
@@ -170,6 +191,13 @@ export function AdminTaxonomy({ view }: { view: View }) {
                 >
                   View
                 </Link>
+                <AdminCategoryDeleteDialog
+                  category={category}
+                  onDeleted={() => {
+                    setNotice(`Category “${category.name}” permanently deleted.`);
+                    setCategories((rows) => (rows ?? []).filter((row) => row.id !== category.id));
+                  }}
+                />
               </div>
 
               {category.subcategories.length > 0 ? (

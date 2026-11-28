@@ -18,12 +18,20 @@ import { useEffect, useState } from "react";
 import { AddressForm } from "@/components/checkout/address-form";
 import { errorMessage, useStore } from "@/components/providers/store-provider";
 import { Button, ButtonLink } from "@/components/ui/button";
-import { getCheckoutConfig, listAddresses, placeOrder } from "@/lib/api/commerce";
+import {
+  LAST_ORDER_KEY,
+  getCheckoutConfig,
+  listAddresses,
+  placeGuestOrder,
+  placeOrder,
+} from "@/lib/api/commerce";
 import { listBankAccounts } from "@/lib/api/payments";
 import type {
   Address,
   BankAccount,
   CheckoutConfig,
+  GuestDeliveryInput,
+  Order,
   PaymentMethod,
 } from "@/lib/api/types";
 import { formatPrice } from "@/lib/format";
@@ -100,6 +108,85 @@ function BankAccountDetails({ accounts }: { accounts: BankAccount[] }) {
   );
 }
 
+const PROVINCES = [
+  "Punjab",
+  "Sindh",
+  "Khyber Pakhtunkhwa",
+  "Balochistan",
+  "Islamabad Capital Territory",
+  "Gilgit-Baltistan",
+  "Azad Kashmir",
+];
+
+
+
+
+type GuestDetails = Record<
+  Exclude<keyof GuestDeliveryInput, "country"> | "email",
+  string
+>;
+
+const EMPTY_GUEST: GuestDetails = {
+  email: "",
+  full_name: "",
+  phone: "",
+  address_line_1: "",
+  address_line_2: "",
+  city: "",
+  province: "Punjab",
+  postal_code: "",
+};
+
+function GuestField({
+  label,
+  value,
+  onChange,
+  required = true,
+  type = "text",
+  autoComplete,
+  inputMode,
+  minLength,
+  maxLength,
+  pattern,
+  title,
+  className,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  required?: boolean;
+  type?: string;
+  autoComplete?: string;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  title?: string;
+  className?: string;
+}) {
+  return (
+    <label className={cn("block", className)}>
+      <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
+        {label}
+        {required ? "" : " (optional)"}
+      </span>
+      <input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        type={type}
+        required={required}
+        autoComplete={autoComplete}
+        inputMode={inputMode}
+        minLength={minLength}
+        maxLength={maxLength}
+        pattern={pattern}
+        title={title}
+        className="mt-1.5 h-11 w-full border border-line bg-surface px-3 text-sm text-ink outline-none transition-colors focus:border-gold"
+      />
+    </label>
+  );
+}
+
 function Section({
   step,
   title,
@@ -124,7 +211,10 @@ function Section({
 
 export function CheckoutView() {
   const router = useRouter();
-  const { user, cart, refreshCart } = useStore();
+  const { user, isLoading, cart, refreshCart, guestBagLines, clearGuestBag } = useStore();
+  const [guest, setGuest] = useState<GuestDetails>(EMPTY_GUEST);
+  const setGuestField = (field: keyof GuestDetails) => (value: string) =>
+    setGuest((current) => ({ ...current, [field]: value }));
 
   const [config, setConfig] = useState<CheckoutConfig | null>(null);
   const [addresses, setAddresses] = useState<Address[] | null>(null);
@@ -147,7 +237,9 @@ export function CheckoutView() {
   }, []);
 
   useEffect(() => {
-    void listAddresses()
+    if (isLoading) return;
+    // Guests type their delivery details below; there is no address book.
+    void (user ? listAddresses() : Promise.resolve([] as Address[]))
       .then((rows) => {
         setAddresses(rows);
         // Preselect the default so a returning customer can place an order in
@@ -157,9 +249,57 @@ export function CheckoutView() {
         setShowAddressForm(rows.length === 0);
       })
       .catch(() => setAddresses([]));
-  }, []);
+  }, [user, isLoading]);
+
+  async function handleGuestOrder(event?: React.FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    const items = guestBagLines();
+    if (!items.length) {
+      setError("Your bag is empty.");
+      return;
+    }
+    setPlacing(true);
+    setError(null);
+    try {
+      const order: Order = await placeGuestOrder({
+        items,
+        contact_email: guest.email.trim(),
+        delivery: {
+          full_name: guest.full_name.trim(),
+          phone: guest.phone.trim(),
+          address_line_1: guest.address_line_1.trim(),
+          address_line_2: guest.address_line_2.trim() || null,
+          city: guest.city.trim(),
+          province: guest.province || null,
+          postal_code: guest.postal_code.trim() || null,
+          country: "Pakistan",
+        },
+        payment_method: paymentMethod,
+        delivery_method: "STANDARD",
+        customer_note: note.trim() || undefined,
+        coupon_code: couponCode.trim().toUpperCase() || undefined,
+      });
+      // Guests have no account to load the order from, so the confirmation page
+      // reads it from this tab's session storage.
+      try {
+        sessionStorage.setItem(LAST_ORDER_KEY, JSON.stringify(order));
+      } catch {
+        // Storage unavailable: the success page falls back to a short message.
+      }
+      clearGuestBag();
+      router.push(`/checkout/success/${encodeURIComponent(order.order_number)}`);
+    } catch (caught) {
+      setError(errorMessage(caught, "We could not place your order. Please try again."));
+      await refreshCart();
+      setPlacing(false);
+    }
+  }
 
   async function handlePlaceOrder() {
+    if (!user) {
+      await handleGuestOrder();
+      return;
+    }
     if (!selectedAddressId) {
       setError("Choose a delivery address first.");
       return;
@@ -232,16 +372,115 @@ export function CheckoutView() {
 
       <div className="mt-8 lg:grid lg:grid-cols-[1fr_23rem] lg:gap-12">
         <div>
+          {user ? (
           <Section step={1} title="Contact information">
             <p className="text-sm text-ink">
-              {user?.first_name} {user?.last_name}
+              {user.first_name} {user.last_name}
             </p>
-            <p className="text-sm text-ink-muted">{user?.email}</p>
+            <p className="text-sm text-ink-muted">{user.email}</p>
             <p className="mt-2 text-xs text-stone">
               We will use this to confirm your order. Update it from your account page.
             </p>
           </Section>
+          ) : (
+          <form id="guest-checkout" onSubmit={handleGuestOrder}>
+            <Section step={1} title="Contact information">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <GuestField
+                  label="Email"
+                  type="email"
+                  autoComplete="email"
+                  maxLength={320}
+                  value={guest.email}
+                  onChange={setGuestField("email")}
+                />
+                <GuestField
+                  label="Phone"
+                  type="tel"
+                  autoComplete="tel"
+                  inputMode="tel"
+                  minLength={7}
+                  maxLength={32}
+                  value={guest.phone}
+                  onChange={setGuestField("phone")}
+                />
+              </div>
+              <p className="mt-2 text-xs text-stone">
+                Your order confirmation is emailed here. No account needed.{" "}
+                <Link href="/account?next=%2Fcheckout" className="underline hover:text-ink">
+                  Have an account? Sign in
+                </Link>
+              </p>
+            </Section>
 
+            <Section step={2} title="Shipping address">
+              <div className="space-y-4">
+                <GuestField
+                  label="Full name"
+                  autoComplete="name"
+                  minLength={2}
+                  maxLength={160}
+                  value={guest.full_name}
+                  onChange={setGuestField("full_name")}
+                />
+                <GuestField
+                  label="Address"
+                  autoComplete="address-line1"
+                  minLength={5}
+                  maxLength={200}
+                  value={guest.address_line_1}
+                  onChange={setGuestField("address_line_1")}
+                />
+                <GuestField
+                  label="Apartment, area, landmark"
+                  required={false}
+                  autoComplete="address-line2"
+                  maxLength={200}
+                  value={guest.address_line_2}
+                  onChange={setGuestField("address_line_2")}
+                />
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <GuestField
+                    label="City"
+                    autoComplete="address-level2"
+                    minLength={2}
+                    maxLength={80}
+                    value={guest.city}
+                    onChange={setGuestField("city")}
+                  />
+                  <label className="block">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
+                      Province
+                    </span>
+                    <select
+                      value={guest.province}
+                      onChange={(event) => setGuestField("province")(event.target.value)}
+                      required
+                      className="mt-1.5 h-11 w-full border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-gold"
+                    >
+                      {PROVINCES.map((province) => (
+                        <option key={province} value={province}>
+                          {province}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <GuestField
+                    label="Postal code"
+                    required={false}
+                    autoComplete="postal-code"
+                    maxLength={20}
+                    value={guest.postal_code}
+                    onChange={setGuestField("postal_code")}
+                  />
+                </div>
+                <p className="text-xs text-stone">Currently delivering within Pakistan only.</p>
+              </div>
+            </Section>
+          </form>
+          )}
+
+          {user ? (
           <Section step={2} title="Shipping address">
             {addresses.length > 0 ? (
               <div className="space-y-2.5">
@@ -309,6 +548,7 @@ export function CheckoutView() {
               </button>
             )}
           </Section>
+          ) : null}
 
           <Section step={3} title="Delivery method">
             <div className="flex items-start gap-3 border border-ink bg-paper-alt p-4">
@@ -472,8 +712,11 @@ export function CheckoutView() {
             <Button
               size="lg"
               className="mt-6 w-full"
-              onClick={handlePlaceOrder}
-              disabled={placing || blocked || !selectedAddressId}
+              // Guests submit the details form so the browser checks required fields.
+              {...(user
+                ? { onClick: handlePlaceOrder }
+                : { type: "submit" as const, form: "guest-checkout" })}
+              disabled={placing || blocked || (user ? !selectedAddressId : false)}
             >
               {placing ? (
                 <>

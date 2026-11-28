@@ -113,6 +113,65 @@ def deactivate_category(db: Session, category_id: uuid.UUID) -> Category:
     return category
 
 
+def permanently_delete_category(db: Session, category_id: uuid.UUID, *, actor: User) -> None:
+    """Delete a category and its subcategories from the database.
+
+    Refused while any product (active or archived) still uses the category,
+    because every product must belong to a category. Sale targets pointing at
+    the category or its subcategories are removed by the database cascade.
+    """
+    from sqlalchemy import func, select
+
+    from app.services import activity
+
+    category = db.execute(
+        select(Category).where(Category.id == category_id).with_for_update(of=Category)
+    ).scalar_one_or_none()
+    if category is None:
+        raise NotFoundError("Category not found")
+
+    product_count = db.execute(
+        select(func.count(Product.id)).where(Product.category_id == category.id)
+    ).scalar_one()
+    if product_count:
+        noun = "product" if product_count == 1 else "products"
+        raise ConflictError(
+            f"This category still has {product_count} {noun} (including archived ones). "
+            "Move them to another category or delete them first."
+        )
+
+    subcategory_names = [sub.name for sub in category.subcategories]
+    logged = activity.log(
+        db,
+        actor=actor,
+        action=activity.CATEGORY_PERMANENTLY_DELETED,
+        entity_type="category",
+        entity_id=category.id,
+        description=f"Permanently deleted category {category.name} (/{category.slug})",
+        metadata={
+            "name": category.name,
+            "slug": category.slug,
+            "subcategories": subcategory_names,
+        },
+        commit=False,
+    )
+    if logged is None:
+        db.rollback()
+        raise RuntimeError("Could not record the category deletion in the activity log")
+
+    try:
+        db.delete(category)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ConflictError(
+            "This category is still used by existing records and could not be deleted."
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+
+
 # ---------------------------------------------------------------------- subcategory
 def create_subcategory(db: Session, payload: SubcategoryCreate) -> Subcategory:
     if category_repo.get_by_id(db, payload.category_id) is None:
@@ -415,12 +474,14 @@ def deactivate_product(db: Session, product_id: uuid.UUID) -> Product:
 def permanently_delete_product(db: Session, product_id: uuid.UUID, *, actor: User) -> None:
     """Delete a product and dependent catalogue rows in one transaction.
 
-    Order snapshots must remain linked to their historical catalogue IDs, so any
-    product that appears in an order is retained and must be archived instead.
-    The activity entry is flushed before the product is deleted, then committed
-    with the deletion so either both operations persist or neither does.
+    Products that appear in past orders can be deleted too. Every order item
+    keeps its own snapshot (name, SKU, size, image and price), so order history,
+    invoices and totals are unchanged; only the order item's link to the
+    product and variant is cleared. The activity entry is flushed before the
+    product is deleted, then committed with the deletion so either both
+    operations persist or neither does.
     """
-    from sqlalchemy import or_, select
+    from sqlalchemy import func, or_, select, update
     from sqlalchemy.exc import IntegrityError
     from sqlalchemy.orm import selectinload
 
@@ -431,7 +492,7 @@ def permanently_delete_product(db: Session, product_id: uuid.UUID, *, actor: Use
     product = db.execute(
         select(Product)
         .where(Product.id == product_id)
-        .with_for_update()
+        .with_for_update(of=Product)
         .options(
             selectinload(Product.images),
             selectinload(Product.variants).selectinload(ProductVariant.inventory),
@@ -440,21 +501,14 @@ def permanently_delete_product(db: Session, product_id: uuid.UUID, *, actor: Use
     if product is None:
         raise NotFoundError("Product not found")
 
-    variant_ids = select(ProductVariant.id).where(ProductVariant.product_id == product.id)
-    has_orders = db.execute(
-        select(
-            select(OrderItem.id)
-            .where(
-                or_(
-                    OrderItem.product_id == product.id,
-                    OrderItem.product_variant_id.in_(variant_ids),
-                )
-            )
-            .exists()
-        )
+    variant_ids = [variant.id for variant in product.variants]
+    order_item_filter = or_(
+        OrderItem.product_id == product.id,
+        OrderItem.product_variant_id.in_(variant_ids),
+    )
+    order_item_count = db.execute(
+        select(func.count(OrderItem.id)).where(order_item_filter)
     ).scalar_one()
-    if has_orders:
-        raise ConflictError("This product has past orders. Archive it instead.")
 
     stock_details = [
         {
@@ -480,6 +534,7 @@ def permanently_delete_product(db: Session, product_id: uuid.UUID, *, actor: Use
             "item_code": product.item_code,
             "name": product.name,
             "variants": stock_details,
+            "order_items_kept": order_item_count,
         },
         commit=False,
     )
@@ -488,6 +543,15 @@ def permanently_delete_product(db: Session, product_id: uuid.UUID, *, actor: Use
         raise RuntimeError("Could not record the product deletion in the activity log")
 
     try:
+        if order_item_count:
+            # The database also does this (ON DELETE SET NULL); doing it here
+            # keeps the behaviour explicit and independent of the backend.
+            db.execute(
+                update(OrderItem)
+                .where(order_item_filter)
+                .values(product_id=None, product_variant_id=None)
+                .execution_options(synchronize_session=False)
+            )
         db.delete(product)
         db.commit()
     except IntegrityError as exc:

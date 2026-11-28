@@ -70,7 +70,25 @@ export function EditorialBands() {
  * Lookbook: an editorial grid where one plate spans two rows. The deliberate
  * asymmetry is what makes a grid feel art-directed rather than generated.
  */
-export function Lookbook({ products = [] }: { products?: ProductListItem[] }) {
+export type LookbookCopy = {
+  eyebrow: string;
+  title: string;
+  titleAccent: string;
+  body: string;
+  buttonWomen: string;
+  buttonMen: string;
+};
+
+const DEFAULT_LOOKBOOK_COPY: LookbookCopy = {
+  eyebrow: "Lookbook",
+  title: "Built around",
+  titleAccent: "what you already own.",
+  body: "Hand-picked pieces, photographed as they are and ready to find a second life.",
+  buttonWomen: "Shop women",
+  buttonMen: "Shop men",
+};
+
+export function Lookbook({ products = [], copy = DEFAULT_LOOKBOOK_COPY }: { products?: ProductListItem[]; copy?: LookbookCopy }) {
   const productPlates = [...new Map(products.map((product) => [product.id, product])).values()]
     .flatMap((product) => {
       const image = product.images.find((item) => item.is_primary) ?? product.images[0];
@@ -87,20 +105,20 @@ export function Lookbook({ products = [] }: { products?: ProductListItem[] }) {
           <div className="lg:col-span-4 lg:self-center">
             <p className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-gold-deep">
               <span className="h-px w-8 bg-gold" aria-hidden />
-              Lookbook
+              {copy.eyebrow}
             </p>
             <h2 className="mt-4 font-display text-4xl leading-[1.08] text-ink sm:text-5xl">
-              Built around
+              {copy.title}
               <br />
-              <span className="italic text-gold-deep">what you already own.</span>
+              <span className="italic text-gold-deep">{copy.titleAccent}</span>
             </h2>
             <p className="mt-6 text-[15px] leading-[1.75] text-ink-muted">
-              Hand-picked pieces, photographed as they are and ready to find a second life.
+              {copy.body}
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <ButtonLink href="/shop?gender=WOMEN">Shop women</ButtonLink>
+              <ButtonLink href="/shop?gender=WOMEN">{copy.buttonWomen}</ButtonLink>
               <ButtonLink href="/shop?gender=MEN" variant="secondary">
-                Shop men
+                {copy.buttonMen}
               </ButtonLink>
             </div>
           </div>

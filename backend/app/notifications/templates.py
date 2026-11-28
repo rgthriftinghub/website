@@ -11,6 +11,7 @@ serves the storefront and the emails and no attachment handling is needed.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from html import escape
 from typing import Any
 
 from app.core.config import get_settings
@@ -210,6 +211,9 @@ DEFAULT_COPY = (
 
 def render(event: str, context: dict[str, Any]) -> RenderedEmail:
     """Render one event into subject, HTML and plain-text bodies."""
+    if event == "order_created":
+        return _render_order_created(context)
+
     base, _ = _urls()
     order_number = str(context.get("order_number", ""))
     subject_template, heading, lead = COPY.get(event, DEFAULT_COPY)
@@ -259,5 +263,212 @@ def render(event: str, context: dict[str, Any]) -> RenderedEmail:
     return RenderedEmail(
         subject=subject,
         html=_shell(heading=heading, preheader=lead, body_html=body_html, cta=cta),
+        text="\n".join(text_lines),
+    )
+
+
+# ------------------------------------------------------- order confirmation
+_CELL = "font-family:Helvetica,Arial,sans-serif;font-size:14px;color:" + INK + ";"
+_LABEL = "font-family:Helvetica,Arial,sans-serif;font-size:13px;color:" + STONE + ";"
+
+
+def _e(value: Any) -> str:
+    """Escape customer-supplied text; names and addresses come from a public form."""
+    return escape(str(value if value is not None else ""), quote=True)
+
+
+def _order_items_html(items: list[dict[str, Any]]) -> str:
+    if not items:
+        return ""
+    header = (
+        f'<tr><td style="{_LABEL}padding:0 0 6px 0;border-bottom:1px solid {LINE};">Item</td>'
+        f'<td align="center" style="{_LABEL}padding:0 0 6px 0;border-bottom:1px solid {LINE};">Qty</td>'
+        f'<td align="right" style="{_LABEL}padding:0 0 6px 0;border-bottom:1px solid {LINE};">Price</td></tr>'
+    )
+    rows = []
+    for item in items:
+        variant = item.get("variant")
+        variant_html = (
+            f'<br><span style="font-size:12px;color:{STONE};">{_e(variant)}</span>' if variant else ""
+        )
+        unit = item.get("unit_price")
+        each = (
+            f'<br><span style="font-size:12px;color:{STONE};">{_e(unit)} each</span>'
+            if unit and int(item.get("quantity") or 1) > 1
+            else ""
+        )
+        rows.append(
+            f'<tr><td style="{_CELL}padding:10px 8px 10px 0;border-bottom:1px solid {LINE};">'
+            f"{_e(item.get('name'))}{variant_html}</td>"
+            f'<td align="center" style="{_CELL}padding:10px 4px;border-bottom:1px solid {LINE};">'
+            f"{_e(item.get('quantity', 1))}</td>"
+            f'<td align="right" style="{_CELL}padding:10px 0;border-bottom:1px solid {LINE};white-space:nowrap;">'
+            f"{_e(item.get('line_total'))}{each}</td></tr>"
+        )
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        f'style="margin-top:20px;">{header}{"".join(rows)}</table>'
+    )
+
+
+def _order_totals_html(context: dict[str, Any]) -> str:
+    pairs: list[tuple[str, Any, bool]] = [("Subtotal", context.get("subtotal"), False)]
+    if context.get("discount_amount"):
+        label = f"Discount ({context['coupon_code']})" if context.get("coupon_code") else "Discount"
+        pairs.append((label, context["discount_amount"], False))
+    pairs.append(("Delivery charges", context.get("shipping_amount"), False))
+    pairs.append(("Total", context.get("total_amount"), True))
+    pairs.append(("Payment method", context.get("payment_method_label"), False))
+    rows = "".join(
+        f'<tr><td style="{_LABEL}padding:4px 0;{"font-weight:600;color:" + INK + ";font-size:15px;" if strong else ""}">{_e(label)}</td>'
+        f'<td align="right" style="{_CELL}padding:4px 0;{"font-weight:700;font-size:16px;" if strong else ""}">{_e(value)}</td></tr>'
+        for label, value, strong in pairs
+        if value
+    )
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        f'style="margin-top:16px;">{rows}</table>'
+    )
+
+
+def _address_html(context: dict[str, Any]) -> str:
+    lines = context.get("shipping_address_lines") or []
+    if not lines:
+        return ""
+    return (
+        f'<p style="margin:24px 0 4px 0;{_LABEL}text-transform:uppercase;letter-spacing:0.12em;font-size:11px;">'
+        "Delivery address</p>"
+        f'<p style="margin:0;{_CELL}line-height:1.6;">{"<br>".join(_e(line) for line in lines)}</p>'
+    )
+
+
+def _order_text_lines(context: dict[str, Any]) -> list[str]:
+    lines = [f"Order number: #{context.get('order_number', '')}", "", "Items:"]
+    for item in context.get("items") or []:
+        variant = f" ({item['variant']})" if item.get("variant") else ""
+        lines.append(
+            f"- {item.get('name', '')}{variant} x{item.get('quantity', 1)}  {item.get('line_total', '')}"
+        )
+    lines.append("")
+    lines.append(f"Subtotal: {context.get('subtotal', '')}")
+    if context.get("discount_amount"):
+        lines.append(f"Discount: {context['discount_amount']}")
+    lines.append(f"Delivery charges: {context.get('shipping_amount', '')}")
+    lines.append(f"Total: {context.get('total_amount', '')}")
+    lines.append(f"Payment method: {context.get('payment_method_label', '')}")
+    address = context.get("shipping_address_lines") or []
+    if address:
+        lines += ["", "Delivery address:", *address]
+    return lines
+
+
+def _render_order_created(context: dict[str, Any]) -> RenderedEmail:
+    base, _ = _urls()
+    order_number = str(context.get("order_number", ""))
+    name = str(context.get("customer_name") or "").strip() or "there"
+    subject = f"Your RG Thrifting Hub order #{order_number} is confirmed"
+    heading = "Thank you for your order"
+    lead = (
+        f"Your order <strong>#{_e(order_number)}</strong> has been placed successfully. "
+        "Here are the details:"
+    )
+    contact_line = "We will contact you shortly to arrange delivery."
+
+    extra = ""
+    if context.get("payment_instructions"):
+        extra = (
+            f'<p style="margin:20px 0 0 0;padding:12px;background:{PAPER};'
+            f'border-left:2px solid {GOLD};white-space:pre-line;">'
+            f'{_e(context["payment_instructions"])}</p>'
+        )
+
+    body_html = (
+        f'<p style="margin:0;">Hi {_e(name)},</p>'
+        f'<p style="margin:12px 0 0 0;">{lead}</p>'
+        + _order_items_html(list(context.get("items") or []))
+        + _order_totals_html(context)
+        + _address_html(context)
+        + extra
+        + f'<p style="margin:24px 0 0 0;">{contact_line}</p>'
+    )
+
+    text = "\n".join(
+        [
+            f"Hi {name},",
+            "",
+            f"Thank you for your order. Your order #{order_number} has been placed successfully.",
+            "",
+            *_order_text_lines(context),
+            *(["", str(context["payment_instructions"])] if context.get("payment_instructions") else []),
+            "",
+            contact_line,
+            "",
+            f"Track your order: {base}/track-order",
+            "",
+            "RG Thrifting Hub",
+            base,
+        ]
+    )
+    return RenderedEmail(
+        subject=subject,
+        html=_shell(
+            heading=heading,
+            preheader=f"Order #{_e(order_number)} confirmed. {contact_line}",
+            body_html=body_html,
+            cta=("Track your order", f"{base}/track-order"),
+        ),
+        text=text,
+    )
+
+
+def render_staff_new_order(context: dict[str, Any]) -> RenderedEmail:
+    """Copy of a new order for the store inbox, with the customer's contact details."""
+    base, _ = _urls()
+    order_number = str(context.get("order_number", ""))
+    name = str(context.get("customer_name") or "Customer")
+    kind = "Guest" if context.get("is_guest") else "Account"
+    subject = f"New order #{order_number} - {context.get('total_amount', '')} - {name}"
+    contact = [
+        ("Customer", f"{name} ({kind})"),
+        ("Email", context.get("contact_email") or "-"),
+        ("Phone", context.get("contact_phone") or "-"),
+    ]
+    contact_html = "".join(
+        f'<tr><td style="{_LABEL}padding:3px 0;">{label}</td>'
+        f'<td align="right" style="{_CELL}padding:3px 0;">{_e(value)}</td></tr>'
+        for label, value in contact
+    )
+    note_html = (
+        f'<p style="margin:20px 0 0 0;"><strong>Customer note:</strong> {_e(context["customer_note"])}</p>'
+        if context.get("customer_note")
+        else ""
+    )
+    body_html = (
+        f'<p style="margin:0;">A new order <strong>#{_e(order_number)}</strong> was just placed.</p>'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        f'style="margin-top:16px;">{contact_html}</table>'
+        + _order_items_html(list(context.get("items") or []))
+        + _order_totals_html(context)
+        + _address_html(context)
+        + note_html
+    )
+    text_lines = [
+        f"New order #{order_number}",
+        "",
+        *(f"{label}: {value}" for label, value in contact),
+        "",
+        *_order_text_lines(context)[2:],
+    ]
+    if context.get("customer_note"):
+        text_lines += ["", f"Customer note: {context['customer_note']}"]
+    text_lines += ["", f"Admin: {base}/admin/orders"]
+    return RenderedEmail(
+        subject=subject,
+        html=_shell(
+            heading="New order received",
+            preheader=f"#{_e(order_number)} {_e(context.get('total_amount', ''))}",
+            body_html=body_html,
+            cta=("Open admin orders", f"{base}/admin/orders"),
+        ),
         text="\n".join(text_lines),
     )

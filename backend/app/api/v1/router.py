@@ -16,6 +16,7 @@ from app.api.v1.endpoints.brands import router as brands_router
 from app.api.v1.endpoints.cart import router as cart_router
 from app.api.v1.endpoints.categories import router as categories_router
 from app.api.v1.endpoints.content import router as content_router, admin_router as admin_content_router
+from app.api.v1.endpoints.homepage_content import router as homepage_content_router, admin_router as admin_homepage_content_router
 from app.api.v1.endpoints.checkout import router as checkout_router
 from app.api.v1.endpoints.customer import addresses as customer_addresses
 from app.api.v1.endpoints.customer import orders as customer_orders
@@ -37,6 +38,7 @@ api_router.include_router(reviews_router, prefix="/products", tags=["reviews"])
 api_router.include_router(categories_router, prefix="/categories", tags=["categories"])
 api_router.include_router(brands_router, prefix="/brands", tags=["brands"])
 api_router.include_router(content_router, prefix="/content", tags=["content"])
+api_router.include_router(homepage_content_router, prefix="/homepage-content", tags=["content"])
 # Checkout config and guest cart previews are public. The account checkout
 # route declares its own authentication dependency; guest orders are rate-limited.
 api_router.include_router(checkout_router, prefix="/checkout", tags=["checkout"])
@@ -69,6 +71,7 @@ api_router.include_router(customer_router)
 admin_router = APIRouter(prefix="/admin", dependencies=[Depends(require_staff)])
 admin_router.include_router(admin_products.router, prefix="/products", tags=["admin: products"])
 admin_router.include_router(admin_content_router, prefix="/content", tags=["admin: content"])
+admin_router.include_router(admin_homepage_content_router, prefix="/homepage-content", tags=["admin: content"])
 admin_router.include_router(admin_coupons.router, prefix="/coupons", tags=["admin: coupons"])
 admin_router.include_router(
     admin_taxonomy.categories_router, prefix="/categories", tags=["admin: categories"]

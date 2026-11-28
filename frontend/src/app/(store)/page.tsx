@@ -9,7 +9,9 @@ import { Lookbook } from "@/components/home/lookbook";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { listBrands, listCategories, listProducts } from "@/lib/api/catalog";
 import type { Brand, Category, ProductListItem } from "@/lib/api/types";
+import { HERO_SLIDES } from "@/lib/editorial";
 import { formatPrice } from "@/lib/format";
+import { getHomepageContent, homepageText, type HomepageContent } from "@/lib/homepage-content";
 
 export const metadata = {
   title: "Curated Thrift & Export Quality Clothing",
@@ -28,16 +30,19 @@ interface HomeData {
   newArrivals: ProductListItem[];
   featured: ProductListItem[];
   onSale: ProductListItem[];
+  content: HomepageContent;
 }
 
 async function loadHomeData(): Promise<HomeData> {
   // Fetched in parallel: none of these depend on each other.
-  const [categories, brands, newArrivals, featured, sale] = await Promise.all([
+  const [categories, brands, newArrivals, featured, sale, content] = await Promise.all([
     listCategories().catch(() => []),
     listBrands().catch(() => []),
     listProducts({ is_new_arrival: true, page_size: 8 }).catch(() => null),
     listProducts({ is_featured: true, page_size: 4 }).catch(() => null),
     listProducts({ sort: "price_low", page_size: 12 }).catch(() => null),
+    // Saved homepage edits; on any failure the hardcoded defaults are shown.
+    getHomepageContent().catch(() => ({})),
   ]);
 
   return {
@@ -47,57 +52,74 @@ async function loadHomeData(): Promise<HomeData> {
     featured: featured?.items ?? [],
     // The sale rail is derived from the discount flag the API already returns.
     onSale: (sale?.items ?? []).filter((product) => product.is_on_sale).slice(0, 4),
+    content,
   };
 }
 
 export default async function HomePage() {
-  const { categories, brands, newArrivals, featured, onSale } = await loadHomeData();
+  const { categories, brands, newArrivals, featured, onSale, content } = await loadHomeData();
+  const text = (key: string) => homepageText(content, key);
+  const productImages = newArrivals
+    .map((product) => product.images.find((image) => image.is_primary) ?? product.images[0])
+    .filter((image) => image !== undefined)
+    .slice(0, 5)
+    .map((image) => ({ src: image.image_url, alt: image.alt_text ?? "Preloved clothing" }));
+  const heroSlides = HERO_SLIDES.map((slide, index) => {
+    const n = index + 1;
+    const savedImage = content[`hero.${n}.image`]?.trim();
+    return {
+      ...slide,
+      image: savedImage || slide.image,
+      alt: savedImage ? text(`hero.${n}.alt`) : productImages[index]?.alt ?? text(`hero.${n}.alt`),
+      eyebrow: text(`hero.${n}.eyebrow`),
+      title: text(`hero.${n}.title`),
+      titleAccent: text(`hero.${n}.title_accent`),
+      body: text(`hero.${n}.body`),
+      cta: text(`hero.${n}.cta`),
+    };
+  });
 
   return (
     <>
-      <HeroCarousel
-        images={newArrivals
-          .map((product) => product.images.find((image) => image.is_primary) ?? product.images[0])
-          .filter((image) => image !== undefined)
-          .slice(0, 5)
-          .map((image) => ({ src: image.image_url, alt: image.alt_text ?? "Preloved clothing" }))}
+      <HeroCarousel slides={heroSlides} secondaryCta={text("hero.secondary_cta")} />
+      <Assurances text={text} />
+      {categories.length > 0 ? <FeaturedCategories categories={categories} content={content} text={text} /> : null}
+      <Lookbook
+        products={[...featured, ...newArrivals]}
+        copy={{
+          eyebrow: text("lookbook.eyebrow"),
+          title: text("lookbook.title"),
+          titleAccent: text("lookbook.title_accent"),
+          body: text("lookbook.body"),
+          buttonWomen: text("lookbook.button_women"),
+          buttonMen: text("lookbook.button_men"),
+        }}
       />
-      <Assurances />
-      {categories.length > 0 ? <FeaturedCategories categories={categories} /> : null}
-      <Lookbook products={[...featured, ...newArrivals]} />
-      {newArrivals.length > 0 ? <NewArrivals products={newArrivals} /> : null}
-      {featured.length > 0 ? <Featured products={featured} /> : null}
-      {onSale.length > 0 ? <SaleRail products={onSale} /> : null}
-      {brands.length > 0 ? <BrandStrip brands={brands} /> : null}
-      <ClosingCta />
+      {newArrivals.length > 0 ? <NewArrivals products={newArrivals} text={text} /> : null}
+      {featured.length > 0 ? <Featured products={featured} text={text} /> : null}
+      {onSale.length > 0 ? <SaleRail products={onSale} text={text} /> : null}
+      {brands.length > 0 ? <BrandStrip brands={brands} text={text} /> : null}
+      <ClosingCta text={text} />
     </>
   );
 }
 
-const ASSURANCES = [
-  {
-    icon: ShieldCheck,
-    title: "Honest grading",
-    body: "New, Thrift or Export Quality — stated plainly on every product.",
-  },
-  {
-    icon: Sparkles,
-    title: "Checked by hand",
-    body: "Inspected for wear, measured and photographed before listing.",
-  },
-  {
-    icon: Recycle,
-    title: "Stock per size",
-    body: "Availability is tracked for each waist and size, not guessed.",
-  },
-];
+type Text = (key: string) => string;
 
-function Assurances() {
+// Titles and texts are edited from admin "Homepage content" (assurance.1–3).
+const ASSURANCE_ICONS = [ShieldCheck, Sparkles, Recycle];
+
+function Assurances({ text }: { text: Text }) {
+  const assurances = ASSURANCE_ICONS.map((icon, index) => ({
+    icon,
+    title: text(`assurance.${index + 1}.title`),
+    body: text(`assurance.${index + 1}.body`),
+  }));
   return (
     <section className="border-b border-line bg-paper-alt">
       <div className="mx-auto grid max-w-7xl gap-6 px-4 py-9 sm:grid-cols-3 sm:px-6 lg:px-8">
-        {ASSURANCES.map(({ icon: Icon, title, body }) => (
-          <div key={title} className="flex gap-3.5">
+        {assurances.map(({ icon: Icon, title, body }, index) => (
+          <div key={index} className="flex gap-3.5">
             <Icon className="mt-0.5 size-5 shrink-0 text-gold-deep" aria-hidden />
             <div>
               <p className="text-[13px] font-semibold text-ink">{title}</p>
@@ -109,6 +131,8 @@ function Assurances() {
     </section>
   );
 }
+
+const SWEATER_CATEGORY_PLATE = "/editorial/category-sweater.jpg";
 
 /**
  * Picture for a category card.
@@ -123,56 +147,72 @@ function categoryPlate(category: Category): string {
   if (name.includes("women")) return "/editorial/women-coat-01.jpg";
   if (name.includes("men")) return "/editorial/men-jacket-01.jpg";
   if (name.includes("kid")) return "/editorial/women-sweater-01.jpg";
+  if (name.includes("sweater")) return SWEATER_CATEGORY_PLATE;
   return "/editorial/women-dress-01.jpg";
 }
 
-function FeaturedCategories({ categories }: { categories: Category[] }) {
+function categoryPlateAlt(category: Category): string {
+  return categoryPlate(category) === SWEATER_CATEGORY_PLATE
+    ? "Woman wearing a cream striped half-zip sweater"
+    : category.name;
+}
+
+function FeaturedCategories({ categories, content, text }: { categories: Category[]; content: HomepageContent; text: Text }) {
   return (
     <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
       <SectionHeading
-        eyebrow="Departments"
-        title="Shop by category"
-        description="Three departments, each curated separately and restocked every week."
+        eyebrow={text("categories.eyebrow")}
+        title={text("categories.title")}
+        description={text("categories.description")}
         href="/shop"
+        linkLabel={text("categories.link_label")}
       />
 
       <div className="mt-9 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {categories.map((category) => (
+        {categories.map((category, index) => {
+          // Card n can override image, alt text and title from "Homepage content".
+          const n = index + 1;
+          const image = homepageText(content, `categories.card.${n}.image`) || categoryPlate(category);
+          const alt = homepageText(content, `categories.card.${n}.alt`) || categoryPlateAlt(category);
+          const title = homepageText(content, `categories.card.${n}.title`) || category.name;
+          return (
           <Link
             key={category.id}
             href={`/categories/${category.slug}`}
             className="group relative block overflow-hidden bg-ink aspect-[3/4] sm:aspect-[4/5]"
           >
             <Image
-              src={categoryPlate(category)}
-              alt={category.name}
+              src={image}
+              alt={alt}
               fill
               sizes="(min-width: 1024px) 32vw, (min-width: 640px) 48vw, 100vw"
               className="media-zoom object-cover opacity-95"
             />
             <div className="absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-ink/80 via-ink/10 to-transparent p-6">
-              <h3 className="font-display text-2xl text-paper">{category.name}</h3>
+              <h3 className="font-display text-2xl text-paper">{title}</h3>
               <p className="mt-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
-                Shop now
+                {text("categories.card_button")}
                 <ArrowRight className="size-3.5 transition-transform duration-200 group-hover:translate-x-1" aria-hidden />
               </p>
             </div>
           </Link>
-        ))}
+          );
+        })}
       </div>
     </section>
   );
 }
 
-function NewArrivals({ products }: { products: ProductListItem[] }) {
+function NewArrivals({ products, text }: { products: ProductListItem[]; text: Text }) {
   return (
     <section className="border-t border-line bg-paper-alt/60">
       <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
         <SectionHeading
-          eyebrow="Just landed"
-          title="New arrivals"
-          description="The most recent pieces to pass inspection."
+          eyebrow={text("new_arrivals.eyebrow")}
+          title={text("new_arrivals.title")}
+          description={text("new_arrivals.description")}
           href="/shop?is_new_arrival=true"
+          linkLabel={text("new_arrivals.link_label")}
         />
         <div className="mt-9 grid grid-cols-2 gap-x-4 gap-y-9 sm:gap-x-5 lg:grid-cols-4">
           {products.slice(0, 4).map((product, index) => (
@@ -184,14 +224,15 @@ function NewArrivals({ products }: { products: ProductListItem[] }) {
   );
 }
 
-function Featured({ products }: { products: ProductListItem[] }) {
+function Featured({ products, text }: { products: ProductListItem[]; text: Text }) {
   return (
     <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
       <SectionHeading
-        eyebrow="Our picks"
-        title="Featured this week"
-        description="Pieces we would keep for ourselves."
+        eyebrow={text("featured.eyebrow")}
+        title={text("featured.title")}
+        description={text("featured.description")}
         href="/shop?is_featured=true"
+        linkLabel={text("featured.link_label")}
       />
       <div className="mt-9 grid grid-cols-2 gap-x-4 gap-y-9 sm:gap-x-5 lg:grid-cols-4">
         {products.map((product) => (
@@ -202,7 +243,7 @@ function Featured({ products }: { products: ProductListItem[] }) {
   );
 }
 
-function SaleRail({ products }: { products: ProductListItem[] }) {
+function SaleRail({ products, text }: { products: ProductListItem[]; text: Text }) {
   const best = products.reduce(
     (highest, product) => Math.max(highest, product.discount_percent),
     0
@@ -213,19 +254,19 @@ function SaleRail({ products }: { products: ProductListItem[] }) {
       <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="max-w-xl">
-            <p className="eyebrow text-gold">Reduced</p>
+            <p className="eyebrow text-gold">{text("sale.eyebrow")}</p>
             <h2 className="mt-2 text-3xl sm:text-4xl">
-              Up to {best}% off selected pieces
+              {text("sale.title").replaceAll("{percent}", String(best))}
             </h2>
             <p className="mt-3 text-sm text-paper/65">
-              Marked down while stock lasts. Sizes are limited to what is on the rail.
+              {text("sale.body")}
             </p>
           </div>
           <Link
             href="/shop?sort=price_low"
             className="nav-link inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-gold"
           >
-            Shop all reduced
+            {text("sale.link_label")}
             <ArrowRight className="size-3.5" aria-hidden />
           </Link>
         </div>
@@ -278,13 +319,13 @@ function SaleRail({ products }: { products: ProductListItem[] }) {
   );
 }
 
-function BrandStrip({ brands }: { brands: Brand[] }) {
+function BrandStrip({ brands, text }: { brands: Brand[]; text: Text }) {
   return (
     <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
       <SectionHeading
-        eyebrow="Labels"
-        title="Discover the brands"
-        description="The labels that come through our doors most often."
+        eyebrow={text("brands.eyebrow")}
+        title={text("brands.title")}
+        description={text("brands.description")}
       />
       <div className="mt-9 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
         {brands.map((brand) => (
@@ -318,20 +359,19 @@ function BrandStrip({ brands }: { brands: Brand[] }) {
   );
 }
 
-function ClosingCta() {
+function ClosingCta({ text }: { text: Text }) {
   return (
     <section className="mx-auto max-w-7xl px-4 pb-4 sm:px-6 lg:px-8">
       <div className="border border-line bg-gold-wash px-6 py-12 text-center sm:px-12 sm:py-16">
-        <p className="eyebrow">Visit the rail</p>
+        <p className="eyebrow">{text("closing.eyebrow")}</p>
         <h2 className="mx-auto mt-3 max-w-2xl text-3xl sm:text-4xl">
-          Everything is one of a kind, so nothing waits long.
+          {text("closing.title")}
         </h2>
         <p className="mx-auto mt-4 max-w-xl text-sm text-ink-muted">
-          Browse the full catalogue and filter by size, waist, brand and condition to find pieces
-          that actually fit.
+          {text("closing.body")}
         </p>
         <ButtonLink href="/shop" size="lg" className="mt-8">
-          Browse all products
+          {text("closing.button")}
           <ArrowRight className="size-4" aria-hidden />
         </ButtonLink>
       </div>

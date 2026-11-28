@@ -64,9 +64,29 @@ def limit_public_tracking(request: Request) -> None:
                 _events.pop(key, None)
 
 
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+def client_address(request: Request) -> str:
+    """Best client address for rate limiting.
+
+    Behind the local nginx proxy every request arrives from 127.0.0.1, which
+    would put all shoppers in one bucket. Forwarded headers are trusted only in
+    that case, since only the local proxy can make a loopback connection.
+    """
+    peer = request.client.host if request.client else "unknown"
+    if peer in _LOOPBACK:
+        real = request.headers.get("x-real-ip") or ""
+        forwarded = request.headers.get("x-forwarded-for") or ""
+        candidate = real.strip() or forwarded.split(",")[-1].strip()
+        if candidate:
+            return candidate[:64]
+    return peer
+
+
 def limit_guest_checkout(request: Request) -> None:
     """Allow ten guest orders per client address every fifteen minutes."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = client_address(request)
     now = time.monotonic()
     with _lock:
         events = _checkout_events[client_ip]

@@ -4,9 +4,11 @@ import Link from "next/link";
 import { Check, FileText, Package, Truck } from "lucide-react";
 import { useEffect, useState } from "react";
 
+
 import { PAYMENT_METHOD_LABELS } from "@/components/orders/order-status";
+import { useStore } from "@/components/providers/store-provider";
 import { ButtonLink } from "@/components/ui/button";
-import { getCheckoutConfig, getMyOrder, myInvoiceUrl } from "@/lib/api/commerce";
+import { LAST_ORDER_KEY, getCheckoutConfig, getMyOrder, myInvoiceUrl } from "@/lib/api/commerce";
 import type { CheckoutConfig, Order } from "@/lib/api/types";
 import { formatPrice } from "@/lib/format";
 
@@ -16,17 +18,73 @@ const PAYMENT_INSTRUCTIONS: Record<string, string> = {
     "Our team will contact you with bank details. Quote your order number with the transfer so we can match it quickly.",
 };
 
+/** The order a guest just placed in this tab, if it matches the URL. */
+function storedOrder(orderNumber: string): Order | null {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(LAST_ORDER_KEY) ?? "null") as Order | null;
+    return parsed?.order_number === orderNumber ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function OrderSuccessView({ orderNumber }: { orderNumber: string }) {
+  const { user, isLoading } = useStore();
   const [order, setOrder] = useState<Order | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checkoutConfig, setCheckoutConfig] = useState<CheckoutConfig | null>(null);
 
   useEffect(() => {
     void getCheckoutConfig().then(setCheckoutConfig).catch(() => undefined);
-    getMyOrder(orderNumber)
-      .then(setOrder)
-      .catch(() => setError("We could not find that order on your account."));
-  }, [orderNumber]);
+  }, []);
+
+  useEffect(() => {
+    if (isLoading) return;
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => {
+        const fromThisTab = storedOrder(orderNumber);
+        if (fromThisTab) return fromThisTab;
+        if (!user) throw new Error("guest");
+        return getMyOrder(orderNumber);
+      })
+      .then((found) => {
+        if (!cancelled) setOrder(found);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setError(
+          caught instanceof Error && caught.message === "guest"
+            ? "guest"
+            : "We could not find that order on your account."
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [orderNumber, user, isLoading]);
+
+  if (error === "guest") {
+    // A guest who reopens the link later: the order is safe, just not viewable here.
+    return (
+      <div className="mx-auto max-w-md px-4 py-24 text-center">
+        <span className="mx-auto grid size-16 place-items-center rounded-full bg-gold">
+          <Check className="size-7 text-ink" aria-hidden />
+        </span>
+        <h1 className="mt-6 font-display text-3xl">Thank you for your order</h1>
+        <p className="mt-3 text-sm text-ink-muted">
+          Order <span className="font-mono font-semibold text-ink">{orderNumber}</span> has been
+          received. The confirmation was sent to your email.
+        </p>
+        <div className="mt-8 flex justify-center gap-2.5">
+          <ButtonLink href="/track-order">Track your order</ButtonLink>
+          <ButtonLink href="/shop" variant="secondary">
+            Continue shopping
+          </ButtonLink>
+        </div>
+      </div>
+    );
+  }
 
   if (error) {
     return (
@@ -50,6 +108,7 @@ export function OrderSuccessView({ orderNumber }: { orderNumber: string }) {
     );
   }
 
+  const isAccountOrder = Boolean(user);
   const isShipped = ["DISPATCHED", "DELIVERED"].includes(order.order_status);
   const isConfirmed =
     isShipped ||
@@ -149,7 +208,12 @@ export function OrderSuccessView({ orderNumber }: { orderNumber: string }) {
                 : PAYMENT_INSTRUCTIONS[order.payment_method] ?? ""}
           </p>
           <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-            You can follow progress on your order page at any time.
+            {order.contact_email
+              ? `A confirmation has been emailed to ${order.contact_email}. `
+              : ""}
+            {isAccountOrder
+              ? "You can follow progress on your order page at any time."
+              : "Use Track order with your order number and phone or email to follow progress."}
           </p>
         </section>
       </div>
@@ -169,9 +233,15 @@ export function OrderSuccessView({ orderNumber }: { orderNumber: string }) {
       </ul>
 
       <div className="mt-8 flex flex-wrap justify-center gap-2.5">
-        <ButtonLink href={`/account/orders/${order.order_number}`} size="lg">
-          View order
-        </ButtonLink>
+        {isAccountOrder ? (
+          <ButtonLink href={`/account/orders/${order.order_number}`} size="lg">
+            View order
+          </ButtonLink>
+        ) : (
+          <ButtonLink href="/track-order" size="lg">
+            Track your order
+          </ButtonLink>
+        )}
         <ButtonLink href="/shop" variant="secondary" size="lg">
           Continue shopping
         </ButtonLink>
@@ -190,6 +260,7 @@ export function OrderSuccessView({ orderNumber }: { orderNumber: string }) {
         </div>
       ) : null}
 
+      {isAccountOrder ? (
       <div className="mt-6 text-center">
         <Link
           href={myInvoiceUrl(order.order_number)}
@@ -201,6 +272,7 @@ export function OrderSuccessView({ orderNumber }: { orderNumber: string }) {
           Download invoice
         </Link>
       </div>
+      ) : null}
     </div>
   );
 }

@@ -2,7 +2,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -73,16 +73,32 @@ class Settings(BaseSettings):
     payment_whatsapp_number: str | None = None
 
     # ---- email ----------------------------------------------------------
-    # Provider is chosen by name so a transport can be swapped without code
-    # changes. "log" writes to the application log and sends nothing.
-    email_provider: Literal["log", "smtp"] = "log"
-    email_from_name: str = "RG Thrifting Hub"
-    email_from_address: str = "no-reply@rgthriftinghub.pk"
+    # "smtp" delivers for real, "log" writes to the application log only. Left
+    # unset, SMTP is used automatically once SMTP_HOST is configured.
+    email_provider: Literal["log", "smtp"] | None = None
+    email_from_name: str = Field(
+        default="RG Thrifting Hub",
+        validation_alias=AliasChoices("MAIL_FROM_NAME", "EMAIL_FROM_NAME"),
+    )
+    # Hostinger only accepts mail whose From matches the signed-in mailbox, so
+    # SMTP_USER is used as the sender whenever it is set.
+    email_from_address: str = Field(
+        default="sales@rgthriftinghub.com",
+        validation_alias=AliasChoices("MAIL_FROM_ADDRESS", "EMAIL_FROM_ADDRESS"),
+    )
     smtp_host: str | None = None
-    smtp_port: int = 587
-    smtp_username: str | None = None
+    # 465 uses implicit SSL; 587 uses STARTTLS. If 465 cannot be reached the
+    # transport retries once on 587.
+    smtp_port: int = 465
+    smtp_username: str | None = Field(
+        default=None, validation_alias=AliasChoices("SMTP_USER", "SMTP_USERNAME")
+    )
     smtp_password: str | None = None
     smtp_use_tls: bool = True
+    smtp_timeout_seconds: int = 20
+    # Store inbox that receives a copy of every new order. Defaults to the
+    # sending mailbox; set ORDER_NOTIFICATION_EMAIL= (empty) to switch it off.
+    order_notification_email: str | None = None
 
     # ---- whatsapp -------------------------------------------------------
     whatsapp_provider: Literal["log"] | str = "log"
@@ -113,6 +129,22 @@ class Settings(BaseSettings):
         if self.email_provider == "smtp" and not self.smtp_host:
             raise ValueError("EMAIL_PROVIDER=smtp requires SMTP_HOST to be set")
         return self
+
+    @property
+    def email_transport_name(self) -> str:
+        if self.email_provider:
+            return self.email_provider
+        return "smtp" if self.smtp_host else "log"
+
+    @property
+    def mail_sender_address(self) -> str:
+        return (self.smtp_username or self.email_from_address).strip()
+
+    @property
+    def order_copy_recipient(self) -> str | None:
+        if self.order_notification_email is not None:
+            return self.order_notification_email.strip() or None
+        return self.mail_sender_address or None
 
     @property
     def is_production(self) -> bool:

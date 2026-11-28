@@ -348,6 +348,33 @@ export interface CheckoutInput {
   coupon_code?: string;
 }
 
+export interface GuestCartLine {
+  product_variant_id: string;
+  quantity: number;
+}
+
+export interface GuestDeliveryInput {
+  full_name: string;
+  phone: string;
+  address_line_1: string;
+  address_line_2?: string | null;
+  city: string;
+  province?: string | null;
+  postal_code?: string | null;
+  country?: string;
+}
+
+/** Checkout without an account. Carries no prices: the server computes them. */
+export interface GuestCheckoutInput {
+  items: GuestCartLine[];
+  delivery: GuestDeliveryInput;
+  contact_email: string;
+  payment_method: PaymentMethod;
+  delivery_method?: DeliveryMethod;
+  customer_note?: string;
+  coupon_code?: string;
+}
+
 export interface OrderItem {
   id: string;
   product_id: string | null;

@@ -13,7 +13,7 @@ import {
 import * as commerce from "@/lib/api/commerce";
 import { getCurrentUser, logout } from "@/lib/api/catalog";
 import { ApiClientError } from "@/lib/api/client";
-import type { Cart, User } from "@/lib/api/types";
+import type { Cart, GuestCartLine, User } from "@/lib/api/types";
 
 /**
  * Shared session, bag, and wishlist state.
@@ -29,6 +29,10 @@ interface StoreState {
   isLoading: boolean;
   cart: Cart | null;
   cartCount: number;
+  /** The visitor's bag lines when shopping without an account. */
+  guestBagLines: () => GuestCartLine[];
+  /** Empty the browser-held bag after a guest order is placed. */
+  clearGuestBag: () => void;
   wishlistIds: Set<string>;
   wishlistCount: number;
   refreshSession: () => Promise<void>;
@@ -52,6 +56,79 @@ function guestWishlistIds(): Set<string> {
   } catch {
     return new Set();
   }
+}
+
+const GUEST_BAG_KEY = "rgthriftinghub-guest-bag";
+const MAX_GUEST_LINES = 50;
+const MAX_LINE_QUANTITY = 10;
+
+/**
+ * Bag for visitors without an account, kept in localStorage as variant ids and
+ * quantities only. Prices and stock always come from the backend preview.
+ */
+function readGuestBag(): GuestCartLine[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(GUEST_BAG_KEY) ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (line): line is GuestCartLine =>
+          typeof line?.product_variant_id === "string" &&
+          Number.isInteger(line?.quantity) &&
+          line.quantity > 0
+      )
+      .map((line) => ({
+        product_variant_id: line.product_variant_id,
+        quantity: Math.min(line.quantity, MAX_LINE_QUANTITY),
+      }))
+      .slice(0, MAX_GUEST_LINES);
+  } catch {
+    return [];
+  }
+}
+
+function writeGuestBag(lines: GuestCartLine[]): void {
+  try {
+    if (lines.length) localStorage.setItem(GUEST_BAG_KEY, JSON.stringify(lines));
+    else localStorage.removeItem(GUEST_BAG_KEY);
+  } catch {
+    // Storage can be unavailable (private mode); the bag then lasts for the visit.
+  }
+}
+
+async function priceGuestBag(): Promise<Cart> {
+  const lines = readGuestBag();
+  try {
+    return await commerce.previewGuestCart(lines);
+  } catch (error) {
+    // A product removed from the catalogue makes the preview fail; drop lines
+    // one by one so the rest of the bag still shows.
+    if (error instanceof ApiClientError && error.status === 404 && lines.length) {
+      const kept: GuestCartLine[] = [];
+      for (const line of lines) {
+        try {
+          await commerce.previewGuestCart([...kept, line]);
+          kept.push(line);
+        } catch {
+          // skip the missing product
+        }
+      }
+      writeGuestBag(kept);
+      return commerce.previewGuestCart(kept);
+    }
+    throw error;
+  }
+}
+
+/** Move a guest bag into the account cart after signing in. */
+async function mergeGuestBagIntoAccount(): Promise<void> {
+  const lines = readGuestBag();
+  if (!lines.length) return;
+  for (const line of lines) {
+    // A line the account cart refuses (sold out, already there) is dropped.
+    await commerce.addToCart(line.product_variant_id, line.quantity).catch(() => undefined);
+  }
+  writeGuestBag([]);
 }
 
 export function useStore(): StoreState {
@@ -89,11 +166,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ))).filter((id): id is string => id !== null);
       if (failed.length) localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify(failed));
       else localStorage.removeItem(GUEST_WISHLIST_KEY);
+      await mergeGuestBagIntoAccount();
       await loadCustomerData();
     } catch {
-      // Keep anonymous wishlist selections in browser storage.
+      // Keep anonymous wishlist selections and the bag in browser storage.
       setUser(null);
-      setCart(null);
+      setCart(await priceGuestBag().catch(() => null));
       setWishlistIds(guestWishlistIds());
     } finally {
       setIsLoading(false);
@@ -115,13 +193,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ))).filter((id): id is string => id !== null);
         if (failed.length) localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify(failed));
         else localStorage.removeItem(GUEST_WISHLIST_KEY);
+        await mergeGuestBagIntoAccount();
         await loadCustomerData();
       })
-      .catch(() => {
+      .catch(async () => {
         if (cancelled) return;
         setUser(null);
-        setCart(null);
         setWishlistIds(guestWishlistIds());
+        const guestCart = await priceGuestBag().catch(() => null);
+        if (!cancelled) setCart(guestCart);
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);
@@ -133,24 +213,79 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const refreshCart = useCallback(async () => {
     try {
-      setCart(await commerce.getCart());
+      setCart(user ? await commerce.getCart() : await priceGuestBag());
     } catch {
       setCart(null);
     }
-  }, []);
+  }, [user]);
 
-  // Cart mutations return the whole updated cart, so state stays in step with
-  // the backend without a follow-up request.
-  const addToCart = useCallback(async (variantId: string, quantity = 1) => {
-    setCart(await commerce.addToCart(variantId, quantity));
-  }, []);
+  // Account cart mutations return the whole updated cart, so state stays in
+  // step with the backend without a follow-up request. Guest mutations update
+  // the browser bag and re-price it on the server.
+  const addToCart = useCallback(
+    async (variantId: string, quantity = 1) => {
+      if (user) {
+        setCart(await commerce.addToCart(variantId, quantity));
+        return;
+      }
+      const previous = readGuestBag();
+      const lines = previous.map((line) => ({ ...line }));
+      const existing = lines.find((line) => line.product_variant_id === variantId);
+      if (existing) existing.quantity = Math.min(existing.quantity + quantity, MAX_LINE_QUANTITY);
+      else if (lines.length < MAX_GUEST_LINES) lines.push({ product_variant_id: variantId, quantity });
+      else throw new ApiClientError("Your bag is full.", 400);
+      const priced = await commerce.previewGuestCart(lines);
+      const line = priced.items.find((item) => item.product_variant_id === variantId);
+      if (line && !line.is_available) {
+        // Match the account cart: refuse rather than store an unbuyable line.
+        throw new ApiClientError(line.unavailable_reason ?? "This item is not available.", 400);
+      }
+      writeGuestBag(lines);
+      setCart(priced);
+    },
+    [user]
+  );
 
-  const updateCartItem = useCallback(async (itemId: string, quantity: number) => {
-    setCart(await commerce.updateCartItem(itemId, quantity));
-  }, []);
+  const updateCartItem = useCallback(
+    async (itemId: string, quantity: number) => {
+      if (user) {
+        setCart(await commerce.updateCartItem(itemId, quantity));
+        return;
+      }
+      // Guest bag lines are identified by their variant id.
+      const lines = readGuestBag().map((line) =>
+        line.product_variant_id === itemId
+          ? { ...line, quantity: Math.max(1, Math.min(quantity, MAX_LINE_QUANTITY)) }
+          : line
+      );
+      writeGuestBag(lines);
+      setCart(await commerce.previewGuestCart(lines));
+    },
+    [user]
+  );
 
-  const removeCartItem = useCallback(async (itemId: string) => {
-    setCart(await commerce.removeCartItem(itemId));
+  const removeCartItem = useCallback(
+    async (itemId: string) => {
+      if (user) {
+        setCart(await commerce.removeCartItem(itemId));
+        return;
+      }
+      const lines = readGuestBag().filter((line) => line.product_variant_id !== itemId);
+      writeGuestBag(lines);
+      setCart(await commerce.previewGuestCart(lines));
+    },
+    [user]
+  );
+
+  const guestBagLines = useCallback(() => readGuestBag(), []);
+
+  const clearGuestBag = useCallback(() => {
+    writeGuestBag([]);
+    setCart((current) =>
+      current
+        ? { ...current, items: [], item_count: 0, has_unavailable_items: false }
+        : current
+    );
   }, []);
 
   const toggleWishlist = useCallback(
@@ -191,7 +326,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     await logout().catch(() => undefined);
     localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify([...wishlistIds].slice(0, 50)));
     setUser(null);
-    setCart(null);
+    setCart(await priceGuestBag().catch(() => null));
     setWishlistIds(new Set(wishlistIds));
   }, [wishlistIds]);
 
@@ -202,6 +337,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       isLoading,
       cart,
       cartCount: cart?.item_count ?? 0,
+      guestBagLines,
+      clearGuestBag,
       wishlistIds,
       wishlistCount: wishlistIds.size,
       refreshSession,
@@ -217,6 +354,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       user,
       isLoading,
       cart,
+      guestBagLines,
+      clearGuestBag,
       wishlistIds,
       refreshSession,
       refreshCart,

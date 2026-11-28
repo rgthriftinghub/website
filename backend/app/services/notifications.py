@@ -116,19 +116,34 @@ class ChannelNotificationService:
             )
 
         if event in WHATSAPP_EVENTS:
-            phone = context.get("contact_phone")
-            order_number = str(context.get("order_number", ""))
-            total = str(context.get("total_amount", ""))
-            if event is NotificationEvent.ORDER_CREATED:
-                self._whatsapp.send_order_confirmation(phone, order_number, total)
-            elif event is NotificationEvent.ORDER_DISPATCHED:
-                self._whatsapp.send_dispatch_notification(
-                    phone, order_number, context.get("tracking_number")
-                )
-            elif event is NotificationEvent.ORDER_DELIVERED:
-                self._whatsapp.send_delivery_notification(phone, order_number)
-            elif event is NotificationEvent.ORDER_CANCELLED:
-                self._whatsapp.send_cancellation_notification(phone, order_number)
+            self._whatsapp_for(event, context)
+
+    def notify_staff_new_order(self, *, recipient: str, context: dict[str, Any]) -> None:
+        rendered = templates.render_staff_new_order(context)
+        self._email.send(
+            EmailMessagePayload(
+                to=recipient,
+                subject=rendered.subject,
+                html_body=rendered.html,
+                text_body=rendered.text,
+                reply_to=context.get("contact_email") or None,
+            )
+        )
+
+    def _whatsapp_for(self, event: NotificationEvent, context: dict[str, Any]) -> None:
+        phone = context.get("contact_phone")
+        order_number = str(context.get("order_number", ""))
+        total = str(context.get("total_amount", ""))
+        if event is NotificationEvent.ORDER_CREATED:
+            self._whatsapp.send_order_confirmation(phone, order_number, total)
+        elif event is NotificationEvent.ORDER_DISPATCHED:
+            self._whatsapp.send_dispatch_notification(
+                phone, order_number, context.get("tracking_number")
+            )
+        elif event is NotificationEvent.ORDER_DELIVERED:
+            self._whatsapp.send_delivery_notification(phone, order_number)
+        elif event is NotificationEvent.ORDER_CANCELLED:
+            self._whatsapp.send_cancellation_notification(phone, order_number)
 
 
 _service: NotificationService | None = None
@@ -173,13 +188,47 @@ def _order_context(order: "Order") -> dict[str, Any]:
         "contact_phone": order.contact_phone,
         "customer_name": (order.shipping_address_snapshot or {}).get("full_name"),
     }
+    def money(value: Any) -> str:
+        return f"{currency} {value:,.0f}"
+
+    snapshot = order.shipping_address_snapshot or {}
+    context["contact_email"] = order.contact_email
+    context["is_guest"] = order.user_id is None
+    context["subtotal"] = money(order.subtotal)
+    context["shipping_amount"] = (
+        "Free" if not order.shipping_amount else money(order.shipping_amount)
+    )
+    if order.discount_amount:
+        context["discount_amount"] = f"- {money(order.discount_amount)}"
+    if order.coupon_code:
+        context["coupon_code"] = order.coupon_code
+    city_line = ", ".join(
+        part for part in (snapshot.get("city"), snapshot.get("province")) if part
+    )
+    if snapshot.get("postal_code"):
+        city_line = f"{city_line} {snapshot['postal_code']}".strip()
+    context["shipping_address_lines"] = [
+        line
+        for line in (
+            snapshot.get("full_name"),
+            snapshot.get("address_line_1"),
+            snapshot.get("address_line_2"),
+            city_line,
+            snapshot.get("country"),
+            snapshot.get("phone"),
+        )
+        if line
+    ]
+    if order.customer_note:
+        context["customer_note"] = order.customer_note
     try:
         context["items"] = [
             {
                 "name": item.product_name_snapshot,
-                "variant": item.variant_label,
+                "variant": item.variant_label if item.variant_label != "—" else "",
                 "quantity": item.quantity,
-                "line_total": f"{currency} {item.line_total:,.0f}",
+                "unit_price": money(item.unit_price),
+                "line_total": money(item.line_total),
             }
             for item in order.items
         ]
@@ -206,6 +255,54 @@ def notify_order_event(event: NotificationEvent, order: "Order", **extra: Any) -
         )
     except Exception:  # noqa: BLE001 - deliberately swallowed
         logger.exception("Failed to dispatch notification %s", event.value)
+
+
+def order_created_context(order: "Order", **extra: Any) -> dict[str, Any]:
+    """Snapshot everything the confirmation needs while the order is loaded.
+
+    The background task runs after the request's database session is closed, so
+    it receives plain data rather than ORM objects.
+    """
+    context = _order_context(order)
+    context.update({key: value for key, value in extra.items() if value is not None})
+    return context
+
+
+def send_order_created(recipient: str, context: dict[str, Any]) -> None:
+    """Customer confirmation plus a copy to the store inbox. Never raises."""
+    try:
+        get_notification_service().notify(
+            NotificationEvent.ORDER_CREATED, recipient=recipient, context=context
+        )
+    except Exception:  # noqa: BLE001 - deliberately swallowed
+        logger.exception("Failed to send order confirmation for %s", context.get("order_number"))
+
+    from app.core.config import get_settings
+
+    staff_inbox = get_settings().order_copy_recipient
+    if not staff_inbox:
+        return
+    try:
+        service = get_notification_service()
+        notify_staff = getattr(service, "notify_staff_new_order", None)
+        if notify_staff is not None:
+            notify_staff(recipient=staff_inbox, context=context)
+    except Exception:  # noqa: BLE001 - deliberately swallowed
+        logger.exception("Failed to send store copy for %s", context.get("order_number"))
+
+
+def queue_order_created(order: "Order", background_tasks: Any = None, **extra: Any) -> None:
+    """Send the order confirmation after the response, or inline without a task queue."""
+    try:
+        context = order_created_context(order, **extra)
+    except Exception:  # noqa: BLE001 - a notification problem must not fail checkout
+        logger.exception("Failed to build order confirmation for %s", order.order_number)
+        return
+    recipient = order.contact_email or ""
+    if background_tasks is not None:
+        background_tasks.add_task(send_order_created, recipient, context)
+    else:
+        send_order_created(recipient, context)
 
 
 def notify_status_change(order: "Order", **extra: Any) -> None:

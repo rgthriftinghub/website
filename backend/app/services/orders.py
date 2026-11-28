@@ -10,6 +10,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -152,7 +153,9 @@ def _initial_payment_status(method: PaymentMethod) -> PaymentStatus:
     return PaymentStatus.PENDING
 
 
-def place_order(db: Session, user: User, payload: CheckoutRequest) -> Order:
+def place_order(
+    db: Session, user: User, payload: CheckoutRequest, *, background_tasks: Any = None
+) -> Order:
     """Create an order from the user's cart, atomically.
 
     Ordering of the steps matters: locks are taken before any validation that
@@ -169,11 +172,22 @@ def place_order(db: Session, user: User, payload: CheckoutRequest) -> Order:
         address_snapshot=address.as_snapshot(),
         payload=payload,
         cart=cart,
+        background_tasks=background_tasks,
     )
 
 
-def place_guest_order(db: Session, payload: GuestCheckoutRequest) -> Order:
-    """Create a COD order from a guest's browser-held bag."""
+def place_guest_order(
+    db: Session,
+    payload: GuestCheckoutRequest,
+    *,
+    user: User | None = None,
+    background_tasks: Any = None,
+) -> Order:
+    """Create an order from a browser-held bag, with no account required.
+
+    If the request happens to carry a valid session, the order is still linked
+    to that account so it appears under "My orders".
+    """
     ids = [line.product_variant_id for line in payload.items]
     variants = db.execute(
         select(ProductVariant)
@@ -202,11 +216,12 @@ def place_guest_order(db: Session, payload: GuestCheckoutRequest) -> Order:
     return _create_order_from_lines(
         db,
         [(by_id[line.product_variant_id], line.quantity) for line in payload.items],
-        user_id=None,
-        contact_email=str(payload.contact_email) if payload.contact_email else None,
+        user_id=user.id if user is not None else None,
+        contact_email=str(payload.contact_email).strip().lower(),
         contact_phone=address.phone,
         address_snapshot=snapshot,
         payload=payload,
+        background_tasks=background_tasks,
     )
 
 
@@ -220,6 +235,7 @@ def _create_order_from_lines(
     address_snapshot: dict,
     payload: CheckoutRequest | GuestCheckoutRequest,
     cart: Cart | None = None,
+    background_tasks: Any = None,
 ) -> Order:
     """Shared authoritative stock, price, payment, and order transaction."""
     if not lines:
@@ -371,13 +387,13 @@ def _create_order_from_lines(
             "Could not place the order because it conflicted with another. Please try again."
         ) from exc
 
-    db.refresh(order)
-    notifications.notify_order_event(
-        notifications.NotificationEvent.ORDER_CREATED,
-        order,
-        payment_instructions=intent.instructions,
+    placed = get_order_by_id(db, order.id)
+    # Email goes out after the response when a task queue is supplied; a mail
+    # failure is logged and never affects the saved order.
+    notifications.queue_order_created(
+        placed, background_tasks, payment_instructions=intent.instructions
     )
-    return get_order_by_id(db, order.id)  # type: ignore[return-value]
+    return placed  # type: ignore[return-value]
 
 
 # --------------------------------------------------------------------- reading

@@ -6,6 +6,7 @@
  */
 
 import { apiRequest, buildQueryString, type QueryValue } from "@/lib/api/client";
+import { compressImage } from "@/lib/image-upload";
 import type {
   Brand,
   Category,
@@ -123,25 +124,39 @@ export function permanentlyDeleteAdminProduct(id: string): Promise<{ detail: str
   return apiRequest<{ detail: string }>(`/admin/products/${encodeURIComponent(id)}/permanent`, { method: "DELETE" });
 }
 
-export async function uploadAdminProductImage(file: File): Promise<{ image_url: string }> {
+/**
+ * Upload one product (or homepage) photo. The photo is resized and compressed in
+ * the browser first; `onProgress` receives 0–100 while the bytes are sent.
+ */
+export async function uploadAdminProductImage(
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<{ image_url: string }> {
   const base = process.env.NEXT_PUBLIC_API_BASE_URL!.replace(/\/+$/, "");
+  const prepared = await compressImage(file);
   const form = new FormData();
-  form.append("file", file);
-  const response = await fetch(`${base}/admin/products/images`, {
-    method: "POST",
-    credentials: "include",
-    headers: { Accept: "application/json" },
-    body: form,
+  form.append("file", prepared);
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", `${base}/admin/products/images`);
+    request.withCredentials = true;
+    request.setRequestHeader("Accept", "application/json");
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
+    };
+    request.onerror = () => reject(new Error("Image upload failed. Check your connection and try again."));
+    request.onload = () => {
+      let body: { detail?: unknown; image_url?: string } | null = null;
+      try { body = JSON.parse(request.responseText) as { detail?: unknown; image_url?: string }; } catch { /* non-JSON error page */ }
+      if (request.status >= 200 && request.status < 300 && body?.image_url) {
+        onProgress?.(100);
+        resolve({ image_url: body.image_url });
+        return;
+      }
+      reject(new Error(typeof body?.detail === "string" ? body.detail : `Image upload failed (${request.status}).`));
+    };
+    request.send(form);
   });
-  if (!response.ok) {
-    let detail = `Image upload failed (${response.status}).`;
-    try {
-      const body = await response.json() as { detail?: unknown };
-      if (typeof body.detail === "string") detail = body.detail;
-    } catch { /* Keep the readable status message for non-JSON responses. */ }
-    throw new Error(detail);
-  }
-  return response.json() as Promise<{ image_url: string }>;
 }
 
 export function listAdminCategories(): Promise<CategoryDetail[]> {
@@ -149,9 +164,13 @@ export function listAdminCategories(): Promise<CategoryDetail[]> {
 }
 
 export function createAdminCategory(payload: {
-  name: string; slug: string; description?: string; sort_order?: number;
+  name: string; slug: string; description?: string; image_url?: string; is_active?: boolean; sort_order?: number;
 }): Promise<CategoryDetail> {
   return apiRequest<CategoryDetail>("/admin/categories", { method: "POST", body: payload });
+}
+
+export function permanentlyDeleteAdminCategory(id: string): Promise<{ detail: string }> {
+  return apiRequest<{ detail: string }>(`/admin/categories/${encodeURIComponent(id)}/permanent`, { method: "DELETE" });
 }
 
 export function createAdminSubcategory(payload: {

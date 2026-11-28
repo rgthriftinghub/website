@@ -17,7 +17,7 @@ export function AdminPermanentDeleteDialog({
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const blocked = product.has_past_orders;
+  const hasOrders = product.has_past_orders;
   const confirmed = confirmation === product.item_code || confirmation === "DELETE";
 
   async function remove() {
@@ -35,7 +35,7 @@ export function AdminPermanentDeleteDialog({
   }
 
   return <>
-    <button type="button" disabled={blocked} title={blocked ? "This product has past orders. Archive it instead." : undefined}
+    <button type="button"
       onClick={() => { setConfirmation(""); setError(""); setOpen(true); }}
       className="text-xs font-semibold text-danger hover:underline disabled:cursor-not-allowed disabled:opacity-50">
       Delete permanently
@@ -47,14 +47,15 @@ export function AdminPermanentDeleteDialog({
           <p className="mt-2 text-sm text-ink-muted">This cannot be undone. The product, variants, stock history, and related cart and wishlist entries will be removed. Shared image files will remain.</p>
           <p className="mt-2 text-sm">Product: <strong>{product.name}</strong> · Item code: <code>{product.item_code}</code></p>
         </div>
-        {blocked ? <p role="alert" className="text-sm text-danger">This product has past orders. Archive it instead.</p> : <label className="block text-sm">Type the item code or DELETE to continue
+        {hasOrders ? <p role="note" className="text-sm text-ink">This product appears in past orders. Those orders keep their saved name, size and price, so order history and totals stay the same.</p> : null}
+        <label className="block text-sm">Type the item code or DELETE to continue
           <input autoFocus value={confirmation} onChange={(event) => setConfirmation(event.target.value)} className="mt-1 h-11 w-full border border-line px-3 font-mono" />
-        </label>}
+        </label>
         {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
         <div className="flex justify-end gap-3">
           <Button type="button" variant="secondary" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
-          <span title={blocked ? "This product has past orders. Archive it instead." : undefined}>
-            <Button type="button" disabled={blocked || !confirmed || busy} onClick={() => void remove()} className="bg-danger text-white hover:bg-danger/90">
+          <span>
+            <Button type="button" disabled={!confirmed || busy} onClick={() => void remove()} className="bg-danger text-white hover:bg-danger/90">
               {busy ? "Deleting…" : "Delete permanently"}
             </Button>
           </span>

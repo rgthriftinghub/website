@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.dependencies import require_permission
 from app.db.session import get_db
 from app.models.enums import Permission
+from app.models.user import User
 from app.repositories import brand as brand_repo, category as category_repo
 from app.schemas.catalog import (BrandCreate, BrandRead, BrandUpdate, CategoryCreate, CategoryDetail, CategoryRead, CategoryUpdate, SubcategoryCreate, SubcategoryRead, SubcategoryUpdate)
 from app.schemas.common import MessageResponse
@@ -30,6 +31,15 @@ def update_category(category_id: uuid.UUID, payload: CategoryUpdate, db: Session
 def delete_category(category_id: uuid.UUID, db: Session = Depends(get_db)):
     catalog_service.deactivate_category(db, category_id)
     return MessageResponse(detail="Category deactivated")
+
+@categories_router.delete("/{category_id}/permanent", response_model=MessageResponse)
+def permanently_delete_category(
+    category_id: uuid.UUID,
+    actor: User = Depends(require_permission(Permission.PRODUCT_DELETE)),
+    db: Session = Depends(get_db),
+):
+    catalog_service.permanently_delete_category(db, category_id, actor=actor)
+    return MessageResponse(detail="Category permanently deleted")
 
 @subcategories_router.get("", response_model=list[SubcategoryRead], dependencies=[Depends(require_permission(Permission.PRODUCT_VIEW))])
 def list_subcategories(db: Session = Depends(get_db)):

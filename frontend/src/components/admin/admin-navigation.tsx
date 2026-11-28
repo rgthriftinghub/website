@@ -16,6 +16,7 @@ const NAV: {
   { label: "Orders", href: "/admin/orders", permissions: ["ORDER_VIEW"] },
   { label: "Payments", href: "/admin/payments", permissions: ["PAYMENT_VIEW"] },
   { label: "Products", href: "/admin/products", permissions: ["PRODUCT_VIEW"] },
+  { label: "Categories", href: "/admin/categories", permissions: ["PRODUCT_VIEW"] },
   { label: "Inventory", href: "/admin/inventory", permissions: ["INVENTORY_VIEW"] },
   { label: "Sales", href: "/admin/sales", permissions: ["SALES_VIEW"] },
   { label: "Coupons", href: "/admin/coupons", permissions: ["SALES_VIEW"] },
@@ -28,7 +29,7 @@ const NAV: {
   { label: "Activity", href: "/admin/activity", permissions: ["REPORTS_VIEW"] },
   { label: "Staff", href: "/admin/staff", adminOnly: true },
   { label: "Store content", href: "/admin/content", permissions: ["SETTINGS_MANAGE"] },
-  { label: "Categories", href: "/admin/categories", permissions: ["PRODUCT_VIEW"] },
+  { label: "Homepage content", href: "/admin/homepage", permissions: ["SETTINGS_MANAGE"] },
   { label: "Brands", href: "/admin/brands", permissions: ["PRODUCT_VIEW"] },
 ];
 

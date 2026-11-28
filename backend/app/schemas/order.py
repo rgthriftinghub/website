@@ -40,6 +40,22 @@ class CheckoutConfig(BaseModel):
     payment_whatsapp_number: str | None = None
 
 
+def _selectable_payment_method(value: PaymentMethod) -> PaymentMethod:
+    """Reject any method whose provider cannot actually process a payment.
+
+    The allowed set is read from the live provider registry rather than a
+    constant, so an unconfigured gateway is unselectable automatically.
+    Imported lazily to keep the schema module free of service dependencies.
+    """
+    from app.payments.service import selectable_methods
+
+    allowed = selectable_methods() or SELECTABLE_PAYMENT_METHODS
+    if value not in allowed:
+        available = ", ".join(sorted(m.value for m in allowed))
+        raise ValueError(f"{value} is not available yet. Choose one of: {available}")
+    return value
+
+
 class CheckoutRequest(BaseModel):
     """Everything the customer chooses. Notably absent: any monetary amount."""
 
@@ -55,19 +71,7 @@ class CheckoutRequest(BaseModel):
     @field_validator("payment_method")
     @classmethod
     def only_available_methods(cls, value: PaymentMethod) -> PaymentMethod:
-        """Reject any method whose provider cannot actually process a payment.
-
-        The allowed set is read from the live provider registry rather than a
-        constant, so an unconfigured gateway is unselectable automatically.
-        Imported lazily to keep the schema module free of service dependencies.
-        """
-        from app.payments.service import selectable_methods
-
-        allowed = selectable_methods() or SELECTABLE_PAYMENT_METHODS
-        if value not in allowed:
-            available = ", ".join(sorted(m.value for m in allowed))
-            raise ValueError(f"{value} is not available yet. Choose one of: {available}")
-        return value
+        return _selectable_payment_method(value)
 
 
 class GuestDeliveryDetails(BaseModel):
@@ -104,18 +108,24 @@ class GuestDeliveryDetails(BaseModel):
 
 
 class GuestCheckoutRequest(BaseModel):
+    """Checkout without an account. Prices are never accepted from the client."""
+
     items: list[CartLineInput] = Field(min_length=1, max_length=50)
     delivery: GuestDeliveryDetails
     payment_method: PaymentMethod = PaymentMethod.COD
     delivery_method: DeliveryMethod = DeliveryMethod.STANDARD
-    contact_email: EmailStr | None = None
+    # Required: the order confirmation is emailed here.
+    contact_email: EmailStr = Field(max_length=320)
     customer_note: str | None = Field(default=None, max_length=1000)
     coupon_code: str | None = Field(default=None, max_length=40)
 
+    @field_validator("payment_method")
+    @classmethod
+    def only_available_methods(cls, value: PaymentMethod) -> PaymentMethod:
+        return _selectable_payment_method(value)
+
     @model_validator(mode="after")
-    def cod_only_and_unique_variants(self) -> "GuestCheckoutRequest":
-        if self.payment_method is not PaymentMethod.COD:
-            raise ValueError("Guest checkout currently supports Cash on Delivery")
+    def unique_variants(self) -> "GuestCheckoutRequest":
         ids = [item.product_variant_id for item in self.items]
         if len(ids) != len(set(ids)):
             raise ValueError("Each size can appear only once in the bag")

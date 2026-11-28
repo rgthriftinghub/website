@@ -17,6 +17,8 @@ import type {
   Cart,
   CheckoutConfig,
   CheckoutInput,
+  GuestCartLine,
+  GuestCheckoutInput,
   InventoryTransaction,
   Order,
   OrderStats,
@@ -96,6 +98,19 @@ export function getCheckoutConfig(): Promise<CheckoutConfig> {
 
 export function placeOrder(payload: CheckoutInput): Promise<Order> {
   return apiRequest<Order>("/checkout", { method: "POST", body: payload });
+}
+
+/** Session-storage key under which the success page finds a just-placed guest order. */
+export const LAST_ORDER_KEY = "rgthriftinghub-last-order";
+
+/** Price a browser-held bag for a visitor without an account. */
+export function previewGuestCart(items: GuestCartLine[]): Promise<Cart> {
+  return apiRequest<Cart>("/checkout/cart-preview", { method: "POST", body: { items } });
+}
+
+/** Place an order without an account. No token is required. */
+export function placeGuestOrder(payload: GuestCheckoutInput): Promise<Order> {
+  return apiRequest<Order>("/checkout/guest", { method: "POST", body: payload });
 }
 
 // -------------------------------------------------------------------- orders

@@ -291,25 +291,36 @@ def test_permanent_product_delete_removes_rows_and_logs_stock_snapshot(admin_cli
     assert any(row["id"] == str(sale.id) and row["targets"] == [] for row in listing.json()["items"])
 
 
-def test_permanent_product_delete_is_blocked_for_products_with_orders(
+def test_permanent_product_delete_keeps_order_history_for_products_with_orders(
     admin_client, customer_user, db
 ):
+    from app.models.order import Order, OrderItem
     from app.models.product import Product
     from tests.factories import make_order
 
     category = factories.make_category(db)
     product = factories.make_product(db, category=category, variants=(("M", None, 3),))
     product_id = product.id
-    make_order(db, customer_user, variant=product.variants[0])
+    product_name = product.name
+    order = make_order(db, customer_user, variant=product.variants[0])
+    order_id = order.id
+    total_before = order.total_amount
 
     response = admin_client.delete(f"/api/v1/admin/products/{product_id}/permanent")
 
-    assert response.status_code == 409
-    assert response.json()["detail"] == "This product has past orders. Archive it instead."
-    assert db.get(Product, product_id) is not None
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    assert db.get(Product, product_id) is None
+    kept = db.get(Order, order_id)
+    assert kept is not None
+    assert kept.total_amount == total_before
+    item = db.query(OrderItem).filter(OrderItem.order_id == order_id).one()
+    assert item.product_id is None
+    assert item.product_variant_id is None
+    assert item.product_name_snapshot == product_name
 
 
-def test_permanent_product_delete_is_owner_only_even_with_staff_delete_grant(
+def test_permanent_product_delete_is_allowed_for_staff_with_delete_permission(
     staff_client, staff_credentials, admin_user, db
 ):
     from app.models.enums import Permission
@@ -320,6 +331,22 @@ def test_permanent_product_delete_is_owner_only_even_with_staff_delete_grant(
     product = factories.make_product(db, category=category)
     product_id = product.id
     grant(db, staff_credentials[0].id, [Permission.PRODUCT_DELETE], granted_by=admin_user)
+
+    response = staff_client.delete(f"/api/v1/admin/products/{product_id}/permanent")
+
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    assert db.get(Product, product_id) is None
+
+
+def test_permanent_product_delete_is_refused_for_staff_without_delete_permission(
+    staff_client, db
+):
+    from app.models.product import Product
+
+    category = factories.make_category(db)
+    product = factories.make_product(db, category=category)
+    product_id = product.id
 
     response = staff_client.delete(f"/api/v1/admin/products/{product_id}/permanent")
 
@@ -434,3 +461,57 @@ def test_duplicate_brand_slug_is_rejected(admin_client, db):
     )
 
     assert response.status_code == 409
+
+
+# ------------------------------------------------------- permanent category delete
+def test_permanent_category_delete_removes_category_and_subcategories(admin_client, admin_user, db):
+    from app.models.admin import AdminActivityLog
+    from app.models.category import Category, Subcategory
+
+    category = factories.make_category(db, name="Seasonal")
+    subcategory = factories.make_subcategory(db, category, name="Scarves")
+    category_id, subcategory_id = category.id, subcategory.id
+
+    response = admin_client.delete(f"/api/v1/admin/categories/{category_id}/permanent")
+
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    assert db.get(Category, category_id) is None
+    assert db.get(Subcategory, subcategory_id) is None
+    log = db.query(AdminActivityLog).filter_by(action="CATEGORY_PERMANENTLY_DELETED").one()
+    assert log.user_id == admin_user.id
+    assert log.metadata_json["subcategories"] == ["Scarves"]
+
+
+def test_permanent_category_delete_is_blocked_while_products_use_it(admin_client, db):
+    from app.models.category import Category
+
+    category = factories.make_category(db)
+    factories.make_product(db, category=category, is_active=False)
+    category_id = category.id
+
+    response = admin_client.delete(f"/api/v1/admin/categories/{category_id}/permanent")
+
+    assert response.status_code == 409
+    assert "still has 1 product" in response.json()["detail"]
+    assert db.get(Category, category_id) is not None
+
+
+def test_permanent_category_delete_requires_delete_permission(
+    staff_client, staff_credentials, admin_user, db
+):
+    from app.models.category import Category
+    from app.models.enums import Permission
+    from app.services.permissions import grant
+
+    category = factories.make_category(db)
+    category_id = category.id
+
+    refused = staff_client.delete(f"/api/v1/admin/categories/{category_id}/permanent")
+    assert refused.status_code == 403
+
+    grant(db, staff_credentials[0].id, [Permission.PRODUCT_DELETE], granted_by=admin_user)
+    allowed = staff_client.delete(f"/api/v1/admin/categories/{category_id}/permanent")
+    assert allowed.status_code == 200, allowed.text
+    db.expire_all()
+    assert db.get(Category, category_id) is None
