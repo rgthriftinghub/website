@@ -5,10 +5,21 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { AdminCategoryDeleteDialog } from "@/components/admin/admin-category-delete-dialog";
+import { AdminCategoryEditForm } from "@/components/admin/admin-category-edit-form";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
 import { MediaImage as Image } from "@/components/ui/media-image";
-import { createAdminCategory, createAdminSubcategory, listAdminBrands, listAdminCategories } from "@/lib/api/catalog";
+import { getAdminAccess, type AdminAccess } from "@/lib/api/admin";
+import {
+  createAdminCategory,
+  createAdminSubcategory,
+  getTaxonomyProductCounts,
+  listAdminBrands,
+  listAdminCategories,
+  updateAdminCategory,
+  updateAdminSubcategory,
+  type TaxonomyProductCounts,
+} from "@/lib/api/catalog";
 import type { Brand, CategoryDetail } from "@/lib/api/types";
 
 type View = "categories" | "brands";
@@ -37,7 +48,62 @@ export function AdminTaxonomy({ view }: { view: View }) {
   const [subcategoryName, setSubcategoryName] = useState("");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
+  const [access, setAccess] = useState<AdminAccess | null>(null);
+  const [counts, setCounts] = useState<TaxonomyProductCounts | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const copy = COPY[view];
+  const isAdmin = access?.role === "ADMIN";
+  const canEdit = isAdmin || (access?.permissions.includes("PRODUCT_UPDATE") ?? false);
+  const canCreate = isAdmin || (access?.permissions.includes("PRODUCT_CREATE") ?? false);
+
+  useEffect(() => {
+    getAdminAccess().then(setAccess).catch(() => setAccess(null));
+  }, []);
+
+  useEffect(() => {
+    if (view !== "categories") return;
+    getTaxonomyProductCounts().then(setCounts).catch(() => setCounts(null));
+  }, [view]);
+
+  async function reloadCategories() {
+    const [rows, freshCounts] = await Promise.all([
+      listAdminCategories(),
+      getTaxonomyProductCounts().catch(() => null),
+    ]);
+    setCategories(rows);
+    if (freshCounts) setCounts(freshCounts);
+  }
+
+  async function toggleActive(
+    kind: "category" | "subcategory",
+    id: string,
+    name: string,
+    next: boolean
+  ) {
+    setSaving(true);
+    setError(null);
+    setNotice("");
+    try {
+      if (kind === "category") await updateAdminCategory(id, { is_active: next });
+      else await updateAdminSubcategory(id, { is_active: next });
+      setNotice(`“${name}” ${next ? "activated" : "deactivated"}.`);
+      await reloadCategories();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not change the status.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function startAddSubcategory(categoryId: string) {
+    setSubcategoryParent(categoryId);
+    const input = document.getElementById("new-subcategory-name");
+    input?.scrollIntoView({ behavior: "smooth", block: "center" });
+    input?.focus();
+  }
+
+  const actionClass =
+    "text-xs font-semibold uppercase tracking-[0.12em] text-gold-deep hover:text-ink disabled:opacity-50";
 
   useEffect(() => {
     const load = view === "categories" ? listAdminCategories() : listAdminBrands();
@@ -77,7 +143,7 @@ export function AdminTaxonomy({ view }: { view: View }) {
     event.preventDefault(); setSaving(true); setError(null); setNotice("");
     try {
       await createAdminSubcategory({ category_id: subcategoryParent, name: subcategoryName.trim(), slug: slugify(subcategoryName) });
-      setSubcategoryName(""); setNotice("Subcategory added."); setCategories(await listAdminCategories());
+      setSubcategoryName(""); setNotice("Subcategory added."); await reloadCategories();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add subcategory."); }
     finally { setSaving(false); }
   }
@@ -118,7 +184,7 @@ export function AdminTaxonomy({ view }: { view: View }) {
         <h1 className="mt-2 text-3xl">{copy.title}</h1>
         <p className="mt-2.5 max-w-2xl text-sm text-ink-muted">{copy.blurb}</p>
         {view === "categories" ? <p className="mt-2 text-xs text-stone">Add a category here, then choose it while adding a product.</p> : null}
-        {view === "categories" ? (
+        {view === "categories" && canCreate ? (
           <ButtonLink href="/admin/categories/new" size="sm" className="mt-4">
             <Plus className="size-3.5" aria-hidden />
             Add new category
@@ -133,7 +199,7 @@ export function AdminTaxonomy({ view }: { view: View }) {
         </p>
       ) : null}
 
-      {view === "categories" ? <div className="mt-7 grid gap-5 lg:grid-cols-2">
+      {view === "categories" && canCreate ? <div className="mt-7 grid gap-5 lg:grid-cols-2">
         <section className="flex flex-col items-start justify-center gap-3 border border-line bg-gold-wash p-5 lg:col-span-2 sm:flex-row sm:items-center sm:justify-between">
           <div><h2 className="font-display text-xl">Set up common clothing categories</h2><p className="mt-1 text-sm text-ink-muted">Creates Men, Women, Kids, Unisex and Accessories with useful clothing subcategories. Existing categories are kept.</p></div>
           <button type="button" disabled={saving} onClick={() => void addCommonCategories()} className="shrink-0 bg-ink px-5 py-3 text-xs font-semibold uppercase tracking-wider text-paper disabled:opacity-50">{saving ? "Setting up…" : "Add common categories"}</button>
@@ -149,7 +215,7 @@ export function AdminTaxonomy({ view }: { view: View }) {
           <h2 className="font-display text-xl">Add a subcategory</h2>
           <p className="text-xs text-ink-muted">Examples: Shirts, Jeans, Dresses, Shoes. Choose the parent category first.</p>
           <label className="block text-sm">Parent category<select required value={subcategoryParent} onChange={(e) => setSubcategoryParent(e.target.value)} className="mt-1 block h-11 w-full border border-line bg-white px-3"><option value="">Choose category</option>{(categories ?? []).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
-          <label className="block text-sm">Subcategory name<input required maxLength={120} value={subcategoryName} onChange={(e) => setSubcategoryName(e.target.value)} placeholder="e.g. Jeans" className="mt-1 block h-11 w-full border border-line px-3" /></label>
+          <label className="block text-sm">Subcategory name<input id="new-subcategory-name" required maxLength={120} value={subcategoryName} onChange={(e) => setSubcategoryName(e.target.value)} placeholder="e.g. Jeans" className="mt-1 block h-11 w-full border border-line px-3" /></label>
           <button disabled={saving || !subcategoryParent} className="bg-ink px-5 py-3 text-xs font-semibold uppercase tracking-wider text-paper disabled:opacity-50">{saving ? "Saving…" : "Add subcategory"}</button>
         </form>
       </div> : null}
@@ -185,33 +251,132 @@ export function AdminTaxonomy({ view }: { view: View }) {
                     <p className="mt-1.5 text-sm text-ink-muted">{category.description}</p>
                   ) : null}
                 </div>
-                <Link
-                  href={`/categories/${category.slug}`}
-                  className="text-xs font-semibold uppercase tracking-[0.12em] text-gold-deep hover:text-ink"
-                >
-                  View
-                </Link>
-                <AdminCategoryDeleteDialog
-                  category={category}
-                  onDeleted={() => {
-                    setNotice(`Category “${category.name}” permanently deleted.`);
-                    setCategories((rows) => (rows ?? []).filter((row) => row.id !== category.id));
-                  }}
-                />
+                <div className="flex flex-wrap items-center gap-4">
+                  <span className="text-xs text-stone">
+                    Order {category.sort_order} ·{" "}
+                    {counts ? `${counts.categories[category.id] ?? 0} products` : "…"}
+                  </span>
+                  <Link href={`/categories/${category.slug}`} className={actionClass}>
+                    View
+                  </Link>
+                  {canEdit ? (
+                    <>
+                      <button
+                        type="button"
+                        className={actionClass}
+                        onClick={() => setEditingId(editingId === category.id ? null : category.id)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        className={actionClass}
+                        onClick={() =>
+                          void toggleActive("category", category.id, category.name, !category.is_active)
+                        }
+                      >
+                        {category.is_active ? "Deactivate" : "Activate"}
+                      </button>
+                    </>
+                  ) : null}
+                  {canCreate ? (
+                    <button
+                      type="button"
+                      className={actionClass}
+                      onClick={() => startAddSubcategory(category.id)}
+                    >
+                      + Subcategory
+                    </button>
+                  ) : null}
+                  {isAdmin ? (
+                    <AdminCategoryDeleteDialog
+                      kind="category"
+                      id={category.id}
+                      name={category.name}
+                      productCount={counts ? counts.categories[category.id] ?? 0 : null}
+                      subcategoryCount={category.subcategories.length}
+                      onDeleted={() => {
+                        setNotice(`Category “${category.name}” permanently deleted.`);
+                        setCategories((rows) => (rows ?? []).filter((row) => row.id !== category.id));
+                      }}
+                    />
+                  ) : null}
+                </div>
+                {editingId === category.id ? (
+                  <AdminCategoryEditForm
+                    target={{ kind: "category", row: category }}
+                    categories={categories}
+                    onCancel={() => setEditingId(null)}
+                    onSaved={(message) => {
+                      setEditingId(null);
+                      setNotice(message);
+                      void reloadCategories();
+                    }}
+                  />
+                ) : null}
               </div>
 
               {category.subcategories.length > 0 ? (
                 <ul className="divide-y divide-line">
                   {category.subcategories.map((sub) => (
-                    <li key={sub.id} className="flex items-center justify-between gap-4 px-5 py-3">
+                    <li key={sub.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3">
                       <div className="min-w-0">
                         <p className="text-sm text-ink">{sub.name}</p>
                         <p className="font-mono text-[11px] text-stone">/{sub.slug}</p>
                       </div>
-                      <div className="flex shrink-0 items-center gap-3">
-                        <span className="text-xs text-stone">Order {sub.sort_order}</span>
+                      <div className="flex flex-wrap items-center gap-4">
+                        <span className="text-xs text-stone">
+                          Order {sub.sort_order} ·{" "}
+                          {counts ? `${counts.subcategories[sub.id] ?? 0} products` : "…"}
+                        </span>
                         {sub.is_active ? null : <Badge tone="soldout">Inactive</Badge>}
+                        {canEdit ? (
+                          <>
+                            <button
+                              type="button"
+                              className={actionClass}
+                              onClick={() => setEditingId(editingId === sub.id ? null : sub.id)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className={actionClass}
+                              onClick={() =>
+                                void toggleActive("subcategory", sub.id, sub.name, !sub.is_active)
+                              }
+                            >
+                              {sub.is_active ? "Deactivate" : "Activate"}
+                            </button>
+                          </>
+                        ) : null}
+                        {isAdmin ? (
+                          <AdminCategoryDeleteDialog
+                            kind="subcategory"
+                            id={sub.id}
+                            name={sub.name}
+                            productCount={counts ? counts.subcategories[sub.id] ?? 0 : null}
+                            onDeleted={() => {
+                              setNotice(`Subcategory “${sub.name}” permanently deleted.`);
+                              void reloadCategories();
+                            }}
+                          />
+                        ) : null}
                       </div>
+                      {editingId === sub.id ? (
+                        <AdminCategoryEditForm
+                          target={{ kind: "subcategory", row: sub, parent: category }}
+                          categories={categories}
+                          onCancel={() => setEditingId(null)}
+                          onSaved={(message) => {
+                            setEditingId(null);
+                            setNotice(message);
+                            void reloadCategories();
+                          }}
+                        />
+                      ) : null}
                     </li>
                   ))}
                 </ul>

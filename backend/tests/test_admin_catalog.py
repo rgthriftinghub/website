@@ -497,7 +497,7 @@ def test_permanent_category_delete_is_blocked_while_products_use_it(admin_client
     assert db.get(Category, category_id) is not None
 
 
-def test_permanent_category_delete_requires_delete_permission(
+def test_permanent_category_delete_is_admin_only(
     staff_client, staff_credentials, admin_user, db
 ):
     from app.models.category import Category
@@ -510,8 +510,62 @@ def test_permanent_category_delete_requires_delete_permission(
     refused = staff_client.delete(f"/api/v1/admin/categories/{category_id}/permanent")
     assert refused.status_code == 403
 
+    # Even with the delete permission, a permanent delete stays with the owner.
     grant(db, staff_credentials[0].id, [Permission.PRODUCT_DELETE], granted_by=admin_user)
-    allowed = staff_client.delete(f"/api/v1/admin/categories/{category_id}/permanent")
-    assert allowed.status_code == 200, allowed.text
+    still_refused = staff_client.delete(f"/api/v1/admin/categories/{category_id}/permanent")
+    assert still_refused.status_code == 403
     db.expire_all()
-    assert db.get(Category, category_id) is None
+    assert db.get(Category, category_id) is not None
+
+
+# ---------------------------------------------------------- category editing
+def test_category_rename_keeps_products_linked(admin_client, db):
+    category = factories.make_category(db, name="Men")
+    product = factories.make_product(db, category=category)
+    category_id, product_slug = category.id, product.slug
+
+    response = admin_client.put(
+        f"/api/v1/admin/categories/{category_id}", json={"name": "Menswear", "slug": "menswear"}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "Menswear"
+
+    detail = admin_client.get(f"/api/v1/products/{product_slug}").json()
+    assert detail["category"]["name"] == "Menswear"
+    assert detail["category"]["slug"] == "menswear"
+
+
+def test_moving_subcategory_moves_its_products(admin_client, db):
+    from app.models.product import Product
+
+    men = factories.make_category(db, name="Men")
+    women = factories.make_category(db, name="Women")
+    jackets = factories.make_subcategory(db, men, name="Jackets")
+    product = factories.make_product(db, category=men, subcategory=jackets)
+    product_id, women_id = product.id, women.id
+
+    response = admin_client.put(
+        f"/api/v1/admin/subcategories/{jackets.id}", json={"category_id": str(women_id)}
+    )
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    assert db.get(Product, product_id).category_id == women_id
+
+
+def test_subcategory_permanent_delete_blocked_with_products_and_counts_shown(admin_client, db):
+    category = factories.make_category(db)
+    used = factories.make_subcategory(db, category, name="Used")
+    empty = factories.make_subcategory(db, category, name="Empty")
+    factories.make_product(db, category=category, subcategory=used)
+    used_id, empty_id = str(used.id), str(empty.id)
+
+    counts = admin_client.get("/api/v1/admin/categories/product-counts").json()
+    assert counts["subcategories"][used_id] == 1
+    assert counts["categories"][str(category.id)] == 1
+
+    blocked = admin_client.delete(f"/api/v1/admin/subcategories/{used_id}/permanent")
+    assert blocked.status_code == 409
+    assert "still has 1 product" in blocked.json()["detail"]
+
+    deleted = admin_client.delete(f"/api/v1/admin/subcategories/{empty_id}/permanent")
+    assert deleted.status_code == 200, deleted.text

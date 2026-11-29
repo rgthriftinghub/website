@@ -1,10 +1,10 @@
 """Staff category, subcategory and brand management."""
 import uuid
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.api.v1.dependencies import require_permission
 from app.db.session import get_db
-from app.models.enums import Permission
+from app.models.enums import Permission, UserRole
 from app.models.user import User
 from app.repositories import brand as brand_repo, category as category_repo
 from app.schemas.catalog import (BrandCreate, BrandRead, BrandUpdate, CategoryCreate, CategoryDetail, CategoryRead, CategoryUpdate, SubcategoryCreate, SubcategoryRead, SubcategoryUpdate)
@@ -18,6 +18,16 @@ brands_router = APIRouter()
 @categories_router.get("", response_model=list[CategoryDetail], dependencies=[Depends(require_permission(Permission.PRODUCT_VIEW))])
 def list_categories(db: Session = Depends(get_db)):
     return category_repo.list_categories(db, include_inactive=True)
+
+@categories_router.get("/product-counts", dependencies=[Depends(require_permission(Permission.PRODUCT_VIEW))])
+def category_product_counts(db: Session = Depends(get_db)):
+    return catalog_service.taxonomy_product_counts(db)
+
+
+def _require_admin(actor: User) -> None:
+    # Permanent deletes cannot be undone, so they stay with the owner.
+    if actor.role is not UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Only admins can permanently delete categories")
 
 @categories_router.post("", response_model=CategoryRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission(Permission.PRODUCT_CREATE))])
 def create_category(payload: CategoryCreate, db: Session = Depends(get_db)):
@@ -38,6 +48,7 @@ def permanently_delete_category(
     actor: User = Depends(require_permission(Permission.PRODUCT_DELETE)),
     db: Session = Depends(get_db),
 ):
+    _require_admin(actor)
     catalog_service.permanently_delete_category(db, category_id, actor=actor)
     return MessageResponse(detail="Category permanently deleted")
 
@@ -57,6 +68,16 @@ def update_subcategory(subcategory_id: uuid.UUID, payload: SubcategoryUpdate, db
 def delete_subcategory(subcategory_id: uuid.UUID, db: Session = Depends(get_db)):
     catalog_service.deactivate_subcategory(db, subcategory_id)
     return MessageResponse(detail="Subcategory deactivated")
+
+@subcategories_router.delete("/{subcategory_id}/permanent", response_model=MessageResponse)
+def permanently_delete_subcategory(
+    subcategory_id: uuid.UUID,
+    actor: User = Depends(require_permission(Permission.PRODUCT_DELETE)),
+    db: Session = Depends(get_db),
+):
+    _require_admin(actor)
+    catalog_service.permanently_delete_subcategory(db, subcategory_id, actor=actor)
+    return MessageResponse(detail="Subcategory permanently deleted")
 
 @brands_router.get("", response_model=list[BrandRead], dependencies=[Depends(require_permission(Permission.PRODUCT_VIEW))])
 def list_brands(db: Session = Depends(get_db)):

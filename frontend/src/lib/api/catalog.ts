@@ -173,6 +173,47 @@ export function permanentlyDeleteAdminCategory(id: string): Promise<{ detail: st
   return apiRequest<{ detail: string }>(`/admin/categories/${encodeURIComponent(id)}/permanent`, { method: "DELETE" });
 }
 
+export interface CategoryChanges {
+  name?: string;
+  slug?: string;
+  description?: string | null;
+  is_active?: boolean;
+  sort_order?: number;
+}
+
+export function updateAdminCategory(id: string, changes: CategoryChanges): Promise<CategoryDetail> {
+  return apiRequest<CategoryDetail>(`/admin/categories/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: changes,
+  });
+}
+
+export function updateAdminSubcategory(
+  id: string,
+  changes: CategoryChanges & { category_id?: string }
+): Promise<CategoryDetail["subcategories"][number]> {
+  return apiRequest<CategoryDetail["subcategories"][number]>(
+    `/admin/subcategories/${encodeURIComponent(id)}`,
+    { method: "PUT", body: changes }
+  );
+}
+
+export function permanentlyDeleteAdminSubcategory(id: string): Promise<{ detail: string }> {
+  return apiRequest<{ detail: string }>(
+    `/admin/subcategories/${encodeURIComponent(id)}/permanent`,
+    { method: "DELETE" }
+  );
+}
+
+export interface TaxonomyProductCounts {
+  categories: Record<string, number>;
+  subcategories: Record<string, number>;
+}
+
+export function getTaxonomyProductCounts(): Promise<TaxonomyProductCounts> {
+  return apiRequest<TaxonomyProductCounts>("/admin/categories/product-counts");
+}
+
 export function createAdminSubcategory(payload: {
   category_id: string; name: string; slug: string; description?: string; sort_order?: number;
 }): Promise<CategoryDetail["subcategories"][number]> {

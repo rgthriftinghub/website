@@ -205,11 +205,89 @@ def update_subcategory(
     ):
         raise ConflictError(f"Subcategory slug '{target_slug}' already exists in this category")
 
+    moving = "category_id" in changes and target_category_id != subcategory.category_id
     for field, value in changes.items():
         setattr(subcategory, field, value)
+    if moving:
+        # A product's category must match its subcategory's parent, so products
+        # follow the subcategory to its new parent in the same transaction.
+        from sqlalchemy import update
+
+        db.execute(
+            update(Product)
+            .where(Product.subcategory_id == subcategory.id)
+            .values(category_id=target_category_id)
+        )
     db.commit()
     db.refresh(subcategory)
     return subcategory
+
+
+def taxonomy_product_counts(db: Session) -> dict[str, dict[str, int]]:
+    """Products (active or archived) per category and per subcategory, for the admin."""
+    from sqlalchemy import func, select
+
+    by_category = db.execute(
+        select(Product.category_id, func.count(Product.id)).group_by(Product.category_id)
+    ).all()
+    by_subcategory = db.execute(
+        select(Product.subcategory_id, func.count(Product.id))
+        .where(Product.subcategory_id.is_not(None))
+        .group_by(Product.subcategory_id)
+    ).all()
+    return {
+        "categories": {str(key): count for key, count in by_category},
+        "subcategories": {str(key): count for key, count in by_subcategory},
+    }
+
+
+def permanently_delete_subcategory(db: Session, subcategory_id: uuid.UUID, *, actor: User) -> None:
+    """Delete one subcategory. Refused while any product still uses it."""
+    from sqlalchemy import func, select
+
+    from app.services import activity
+
+    subcategory = db.execute(
+        select(Subcategory).where(Subcategory.id == subcategory_id).with_for_update()
+    ).scalar_one_or_none()
+    if subcategory is None:
+        raise NotFoundError("Subcategory not found")
+
+    product_count = db.execute(
+        select(func.count(Product.id)).where(Product.subcategory_id == subcategory.id)
+    ).scalar_one()
+    if product_count:
+        noun = "product" if product_count == 1 else "products"
+        raise ConflictError(
+            f"This subcategory still has {product_count} {noun} (including archived ones). "
+            "Move them to another subcategory first, or deactivate it instead."
+        )
+
+    logged = activity.log(
+        db,
+        actor=actor,
+        action=activity.CATEGORY_PERMANENTLY_DELETED,
+        entity_type="subcategory",
+        entity_id=subcategory.id,
+        description=(
+            f"Permanently deleted subcategory {subcategory.name} "
+            f"(/{subcategory.category.slug}/{subcategory.slug})"
+        ),
+        metadata={"name": subcategory.name, "slug": subcategory.slug},
+        commit=False,
+    )
+    if logged is None:
+        db.rollback()
+        raise RuntimeError("Could not record the subcategory deletion in the activity log")
+
+    try:
+        db.delete(subcategory)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ConflictError(
+            "This subcategory is still used by existing records and could not be deleted."
+        ) from exc
 
 
 def deactivate_subcategory(db: Session, subcategory_id: uuid.UUID) -> Subcategory:
