@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+
+import { AdminCategoryCards } from "@/components/admin/admin-category-cards";
 
 import { Button } from "@/components/ui/button";
 import { MediaImage as Image } from "@/components/ui/media-image";
@@ -36,6 +38,7 @@ function readErrors(cause: unknown): { message: string; fields: Record<string, s
 
 export function AdminHomepageContent() {
   const [values, setValues] = useState<HomepageContent | null>(null);
+  const [saved, setSaved] = useState<HomepageContent>({});
   const [categories, setCategories] = useState<Category[]>([]);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState("");
@@ -45,6 +48,7 @@ export function AdminHomepageContent() {
   useEffect(() => {
     getAdminHomepageContent()
       .then((saved) => {
+        setSaved(saved);
         const initial: HomepageContent = {};
         for (const [key, field] of Object.entries(HOMEPAGE_FIELDS)) initial[key] = saved[key] ?? field.fallback;
         setValues(initial);
@@ -86,13 +90,6 @@ export function AdminHomepageContent() {
     } finally { setBusy(""); }
   }
 
-  const cardCategory = (title: string) => {
-    const match = /^Category card (\d+)$/.exec(title);
-    if (!match) return null;
-    const category = categories[Number(match[1]) - 1];
-    return category ? `Currently shows: ${category.name}` : "No category in this position yet.";
-  };
-
   return (
     <>
       <header>
@@ -110,12 +107,11 @@ export function AdminHomepageContent() {
         <div className="mt-7 grid gap-5 lg:grid-cols-2">
           {HOMEPAGE_SECTIONS.map((section) => {
             const message = messages[section.title];
-            const note = cardCategory(section.title);
             return (
-              <section key={section.title} className="space-y-4 border border-line bg-paper p-5">
+              <Fragment key={section.title}>
+              <section className="space-y-4 border border-line bg-paper p-5">
                 <div>
                   <h2 className="font-display text-xl">{section.title}</h2>
-                  {note ? <p className="mt-1 text-xs text-ink-muted">{note}</p> : null}
                 </div>
                 {section.fields.map((field) => {
                   const error = errors[field.key] ? <span role="alert" className="mt-1 block text-xs text-danger">{errors[field.key]}</span> : null;
@@ -157,6 +153,8 @@ export function AdminHomepageContent() {
                 {message?.text ? <p role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "text-sm text-danger" : "text-sm text-green-800"}>{message.text}</p> : null}
                 <Button type="button" disabled={Boolean(busy)} onClick={() => void save(section)}>{busy === section.title ? "Saving…" : "Save"}</Button>
               </section>
+              {section.title === "Shop by category" ? <AdminCategoryCards saved={saved} categories={categories} /> : null}
+              </Fragment>
             );
           })}
         </div>

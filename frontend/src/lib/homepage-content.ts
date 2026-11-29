@@ -7,6 +7,7 @@
  */
 
 import { apiRequest } from "@/lib/api/client";
+import type { Category } from "@/lib/api/types";
 import { HERO_SLIDES } from "@/lib/editorial";
 
 export type HomepageContent = Record<string, string>;
@@ -23,18 +24,12 @@ export type HomepageField = {
 export type HomepageSection = { title: string; fields: HomepageField[] };
 
 export const HERO_COUNT = HERO_SLIDES.length;
-export const CATEGORY_CARD_COUNT = 6;
 
 const ASSURANCE_DEFAULTS = [
   ["Honest grading", "New, Thrift or Export Quality — stated plainly on every product."],
   ["Checked by hand", "Inspected for wear, measured and photographed before listing."],
   ["Stock per size", "Availability is tracked for each waist and size, not guessed."],
 ] as const;
-
-/** The middle category card uses the sweater plate unless someone changes it. */
-const CARD_IMAGE_DEFAULTS: Record<number, [string, string]> = {
-  2: ["/editorial/category-sweater.jpg", "Woman wearing a cream striped half-zip sweater"],
-};
 
 const t = (key: string, label: string, fallback: string, hint?: string): HomepageField => ({ key, label, kind: "text", fallback, hint });
 const area = (key: string, label: string, fallback: string): HomepageField => ({ key, label, kind: "textarea", fallback });
@@ -74,18 +69,6 @@ export const HOMEPAGE_SECTIONS: HomepageSection[] = [
       t("categories.card_button", "Card button label", "Shop now"),
     ],
   },
-  ...Array.from({ length: CATEGORY_CARD_COUNT }, (_, index) => {
-    const n = index + 1;
-    const [image, alt] = CARD_IMAGE_DEFAULTS[n] ?? ["", ""];
-    return {
-      title: `Category card ${n}`,
-      fields: [
-        img(`categories.card.${n}.image`, "Card image", image, "When empty, the card uses the category's own image."),
-        t(`categories.card.${n}.alt`, "Image description (alt text)", alt, "When empty, the category name is used."),
-        t(`categories.card.${n}.title`, "Card title", "", "When empty, the category name is used."),
-      ],
-    };
-  }),
   {
     title: "Lookbook",
     fields: [
@@ -164,4 +147,92 @@ export function getAdminHomepageContent(): Promise<HomepageContent> {
 
 export function saveAdminHomepageContent(values: HomepageContent): Promise<HomepageContent> {
   return apiRequest<HomepageContent>("/admin/homepage-content", { method: "PUT", body: { values } });
+}
+
+// ------------------------------------------------------------ category cards
+
+/**
+ * The "Shop by category" cards are saved as one JSON list under this key: the
+ * order of the list is the order on the homepage, and a category that is not
+ * in the list has no card. Removing a card never touches the category itself.
+ *
+ * Until the list is saved for the first time, the homepage shows every
+ * category in catalogue order with the older per-position overrides
+ * (`categories.card.N.*`), so nothing changes for visitors on deploy.
+ */
+export const CATEGORY_CARDS_KEY = "categories.cards";
+
+export type CategoryCardConfig = {
+  category_id: string;
+  /** Empty means "use the category name". */
+  title: string;
+  /** Empty means "use the category's own image". */
+  image: string;
+  /** Empty means "use the category name". */
+  alt: string;
+};
+
+/** The middle legacy card used the sweater plate unless someone changed it. */
+const LEGACY_CARD_IMAGE_DEFAULTS: Record<number, [string, string]> = {
+  2: ["/editorial/category-sweater.jpg", "Woman wearing a cream striped half-zip sweater"],
+};
+
+/** The saved list, or null when it has never been saved (or is unreadable). */
+export function parseCategoryCards(content: HomepageContent): CategoryCardConfig[] | null {
+  const raw = content[CATEGORY_CARDS_KEY]?.trim();
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed
+      .filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null)
+      .filter((entry) => typeof entry.category_id === "string" && entry.category_id)
+      .map((entry) => ({
+        category_id: String(entry.category_id),
+        title: typeof entry.title === "string" ? entry.title : "",
+        image: typeof entry.image === "string" ? entry.image : "",
+        alt: typeof entry.alt === "string" ? entry.alt : "",
+      }));
+  } catch {
+    return null;
+  }
+}
+
+/** Card settings as they were before the list existed, one per category. */
+export function legacyCategoryCards(categories: Category[], content: HomepageContent): CategoryCardConfig[] {
+  return categories.map((category, index) => {
+    const n = index + 1;
+    const [image, alt] = LEGACY_CARD_IMAGE_DEFAULTS[n] ?? ["", ""];
+    const saved = (key: string) => content[`categories.card.${n}.${key}`]?.trim() ?? "";
+    return {
+      category_id: category.id,
+      title: saved("title"),
+      image: saved("image") || image,
+      alt: saved("alt") || alt,
+    };
+  });
+}
+
+/**
+ * Cards to show on the homepage, in order. Cards for categories that no longer
+ * exist (or are inactive) are skipped quietly.
+ */
+export function resolveCategoryCards(categories: Category[], content: HomepageContent): Array<CategoryCardConfig & { category: Category }> {
+  const configs = parseCategoryCards(content) ?? legacyCategoryCards(categories, content);
+  const byId = new Map(categories.map((category) => [category.id, category]));
+  return configs.flatMap((config) => {
+    const category = byId.get(config.category_id);
+    return category && category.is_active !== false ? [{ ...config, category }] : [];
+  });
+}
+
+export function serializeCategoryCards(cards: CategoryCardConfig[]): string {
+  return JSON.stringify(
+    cards.map(({ category_id, title, image, alt }) => ({
+      category_id,
+      title: title.trim(),
+      image: image.trim(),
+      alt: alt.trim(),
+    }))
+  );
 }

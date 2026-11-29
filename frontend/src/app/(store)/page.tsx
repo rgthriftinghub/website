@@ -11,7 +11,7 @@ import { listBrands, listCategories, listProducts } from "@/lib/api/catalog";
 import type { Brand, Category, ProductListItem } from "@/lib/api/types";
 import { HERO_SLIDES } from "@/lib/editorial";
 import { formatPrice } from "@/lib/format";
-import { getHomepageContent, homepageText, type HomepageContent } from "@/lib/homepage-content";
+import { getHomepageContent, homepageText, resolveCategoryCards, type HomepageContent } from "@/lib/homepage-content";
 
 export const metadata = {
   title: "Curated Thrift & Export Quality Clothing",
@@ -83,7 +83,7 @@ export default async function HomePage() {
     <>
       <HeroCarousel slides={heroSlides} secondaryCta={text("hero.secondary_cta")} />
       <Assurances text={text} />
-      {categories.length > 0 ? <FeaturedCategories categories={categories} content={content} text={text} /> : null}
+      <FeaturedCategories categories={categories} content={content} text={text} />
       <Lookbook
         products={[...featured, ...newArrivals]}
         copy={{
@@ -158,6 +158,10 @@ function categoryPlateAlt(category: Category): string {
 }
 
 function FeaturedCategories({ categories, content, text }: { categories: Category[]; content: HomepageContent; text: Text }) {
+  // Which cards show, and in what order, is set in admin "Homepage content".
+  // Removing a card there only hides it here; the category is untouched.
+  const cards = resolveCategoryCards(categories, content);
+  if (cards.length === 0) return null;
   return (
     <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
       <SectionHeading
@@ -169,12 +173,11 @@ function FeaturedCategories({ categories, content, text }: { categories: Categor
       />
 
       <div className="mt-9 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {categories.map((category, index) => {
-          // Card n can override image, alt text and title from "Homepage content".
-          const n = index + 1;
-          const image = homepageText(content, `categories.card.${n}.image`) || categoryPlate(category);
-          const alt = homepageText(content, `categories.card.${n}.alt`) || categoryPlateAlt(category);
-          const title = homepageText(content, `categories.card.${n}.title`) || category.name;
+        {cards.map((card) => {
+          const { category } = card;
+          const image = card.image.trim() || categoryPlate(category);
+          const alt = card.alt.trim() || (card.image.trim() ? category.name : categoryPlateAlt(category));
+          const title = card.title.trim() || category.name;
           return (
           <Link
             key={category.id}

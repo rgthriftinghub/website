@@ -4,6 +4,9 @@ The storefront keeps the original hardcoded texts as fallbacks; a saved row
 overrides one key. Saving an empty value removes the row, which restores the
 fallback. Only the keys listed here can be stored.
 """
+import json
+import uuid
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,6 +19,11 @@ LONG_MAX = 1000
 HERO_SLIDES = 5
 ASSURANCES = 3
 CATEGORY_CARDS = 6
+# "Shop by category" cards: a JSON list of {category_id, title, image, alt}, in
+# homepage order. Only the homepage reads it; categories are never modified.
+CATEGORY_CARDS_KEY = "categories.cards"
+CATEGORY_CARDS_MAX = 50
+CATEGORY_CARDS_JSON_MAX = 40000
 
 
 def _build_fields() -> dict[str, int]:
@@ -35,6 +43,7 @@ def _build_fields() -> dict[str, int]:
     fields["categories.card_button"] = SHORT_MAX
     for n in range(1, CATEGORY_CARDS + 1):
         fields.update({f"categories.card.{n}.image": IMAGE_MAX, f"categories.card.{n}.alt": SHORT_MAX, f"categories.card.{n}.title": SHORT_MAX})
+    fields[CATEGORY_CARDS_KEY] = CATEGORY_CARDS_JSON_MAX
     fields.update({
         "lookbook.eyebrow": SHORT_MAX, "lookbook.title": SHORT_MAX, "lookbook.title_accent": SHORT_MAX,
         "lookbook.body": LONG_MAX, "lookbook.button_women": SHORT_MAX, "lookbook.button_men": SHORT_MAX,
@@ -58,9 +67,49 @@ def validate(values: dict[str, str]) -> list[dict]:
         value = raw.strip()
         if len(value) > FIELDS[key]:
             errors.append({"loc": loc, "msg": f"Must be at most {FIELDS[key]} characters", "type": "value_error"})
+        elif key == CATEGORY_CARDS_KEY:
+            message = _category_cards_error(value)
+            if message:
+                errors.append({"loc": loc, "msg": message, "type": "value_error"})
         elif key.endswith(".image") and value and not (value.startswith("/") or value.startswith("https://")):
             errors.append({"loc": loc, "msg": "Image must be an uploaded image path or an https:// URL", "type": "value_error"})
     return errors
+
+
+def _is_image_path(value: str) -> bool:
+    return value.startswith("/") or value.startswith("https://")
+
+
+def _category_cards_error(value: str) -> str | None:
+    if not value:
+        return None  # empty restores "show every category"
+    try:
+        cards = json.loads(value)
+    except ValueError:
+        return "Category cards must be a JSON list"
+    if not isinstance(cards, list):
+        return "Category cards must be a JSON list"
+    if len(cards) > CATEGORY_CARDS_MAX:
+        return f"At most {CATEGORY_CARDS_MAX} category cards"
+    seen: set[str] = set()
+    for number, card in enumerate(cards, start=1):
+        if not isinstance(card, dict):
+            return f"Card {number} is not valid"
+        try:
+            category_id = str(uuid.UUID(str(card.get("category_id", ""))))
+        except ValueError:
+            return f"Card {number} has no valid category"
+        if category_id in seen:
+            return f"Card {number} repeats a category that already has a card"
+        seen.add(category_id)
+        for field, limit in (("title", SHORT_MAX), ("alt", SHORT_MAX), ("image", IMAGE_MAX)):
+            text = card.get(field, "")
+            if not isinstance(text, str) or len(text.strip()) > limit:
+                return f"Card {number}: {field} must be text of at most {limit} characters"
+        image = card.get("image", "").strip()
+        if image and not _is_image_path(image):
+            return f"Card {number}: image must be an uploaded image path or an https:// URL"
+    return None
 
 
 def saved_values(db: Session) -> dict[str, str]:
