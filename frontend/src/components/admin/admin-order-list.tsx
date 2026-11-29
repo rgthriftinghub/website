@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Filter, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -41,6 +42,7 @@ const PAGE_SIZE = 20;
 const EMPTY_FILTERS: AdminOrderQuery = {};
 
 export function AdminOrderList() {
+  const router = useRouter();
   const [filters, setFilters] = useState<AdminOrderQuery>(EMPTY_FILTERS);
   const [draftCustomer, setDraftCustomer] = useState("");
   const [draftOrderNumber, setDraftOrderNumber] = useState("");
@@ -275,7 +277,15 @@ export function AdminOrderList() {
               </thead>
               <tbody className="divide-y divide-line">
                 {data.items.map((order) => (
-                  <tr key={order.id} className="hover:bg-paper-alt/60">
+                  <tr
+                    key={order.id}
+                    className="cursor-pointer hover:bg-paper-alt/60"
+                    onClick={(event) => {
+                      // Links and buttons inside the row keep their own behaviour.
+                      if ((event.target as HTMLElement).closest("a, button")) return;
+                      router.push(`/admin/orders/${order.id}`);
+                    }}
+                  >
                     <td className="px-4 py-3">
                       <Link
                         href={`/admin/orders/${order.id}`}

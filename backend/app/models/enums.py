@@ -377,7 +377,11 @@ class ReturnRequestStatus(StrEnum):
 # rules are reviewable in one place.
 ORDER_STATUS_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.PENDING: frozenset({OrderStatus.PROCESSING, OrderStatus.CANCELLED}),
-    OrderStatus.PROCESSING: frozenset({OrderStatus.PACKED, OrderStatus.CANCELLED}),
+    # Packing is optional: a small shop often hands a parcel to the courier
+    # straight from processing.
+    OrderStatus.PROCESSING: frozenset(
+        {OrderStatus.PACKED, OrderStatus.DISPATCHED, OrderStatus.CANCELLED}
+    ),
     OrderStatus.PACKED: frozenset({OrderStatus.DISPATCHED, OrderStatus.CANCELLED}),
     OrderStatus.DISPATCHED: frozenset({OrderStatus.DELIVERED}),
     OrderStatus.DELIVERED: frozenset({OrderStatus.RETURNED, OrderStatus.EXCHANGE}),

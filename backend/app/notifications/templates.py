@@ -461,14 +461,17 @@ def render_staff_new_order(context: dict[str, Any]) -> RenderedEmail:
     ]
     if context.get("customer_note"):
         text_lines += ["", f"Customer note: {context['customer_note']}"]
-    text_lines += ["", f"Admin: {base}/admin/orders"]
+    order_id = str(context.get("order_id") or "")
+    # Deep link to this order's admin page; fall back to the list for old contexts.
+    admin_url = f"{base}/admin/orders/{order_id}" if order_id else f"{base}/admin/orders"
+    text_lines += ["", f"Open this order: {admin_url}"]
     return RenderedEmail(
         subject=subject,
         html=_shell(
             heading="New order received",
             preheader=f"#{_e(order_number)} {_e(context.get('total_amount', ''))}",
             body_html=body_html,
-            cta=("Open admin orders", f"{base}/admin/orders"),
+            cta=("Open this order", admin_url),
         ),
         text="\n".join(text_lines),
     )

@@ -15,6 +15,8 @@ import {
 import { AdminShippingPanel } from "@/components/admin/admin-shipping-panel";
 import { errorMessage } from "@/components/providers/store-provider";
 import { Button } from "@/components/ui/button";
+import { getAdminAccess, type AdminAccess } from "@/lib/api/admin";
+import { ApiClientError } from "@/lib/api/client";
 import {
   adminInvoiceUrl,
   decideReturnRequest,
@@ -38,7 +40,8 @@ import { formatPrice } from "@/lib/format";
  */
 const NEXT_STATUSES: Partial<Record<OrderStatus, OrderStatus[]>> = {
   PENDING: ["PROCESSING", "CANCELLED"],
-  PROCESSING: ["PACKED", "CANCELLED"],
+  // Packing is optional: Processing can go straight to Dispatched.
+  PROCESSING: ["DISPATCHED", "PACKED", "CANCELLED"],
   PACKED: ["DISPATCHED", "CANCELLED"],
   DISPATCHED: ["DELIVERED"],
   DELIVERED: [],
@@ -50,7 +53,10 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
   const [order, setOrder] = useState<AdminOrder | null>(null);
   const [movements, setMovements] = useState<InventoryTransaction[]>([]);
   const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [access, setAccess] = useState<AdminAccess | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [noteSaved, setNoteSaved] = useState(false);
@@ -65,20 +71,34 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
         const impact = await getOrderInventoryImpact(orderId).catch(() => []);
         if (!cancelled) setMovements(impact);
       })
-      .catch(() => {
-        if (!cancelled) setNotFound(true);
+      .catch((caught) => {
+        if (cancelled) return;
+        if (caught instanceof ApiClientError && (caught.isNotFound || caught.status === 422)) {
+          setNotFound(true);
+        } else if (caught instanceof ApiClientError && caught.isUnauthorized) {
+          setLoadError("Your account does not have permission to view orders.");
+        } else {
+          setLoadError(errorMessage(caught, "This order could not be loaded. Please try again."));
+        }
       });
+    getAdminAccess()
+      .then((result) => {
+        if (!cancelled) setAccess(result);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, [orderId]);
 
-  async function run(action: () => Promise<AdminOrder>) {
+  async function run(action: () => Promise<AdminOrder>, success?: string) {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const updated = await action();
       setOrder(updated);
+      if (success) setNotice(success);
       setMovements(await getOrderInventoryImpact(orderId).catch(() => []));
     } catch (caught) {
       setError(errorMessage(caught, "That change could not be applied."));
@@ -87,10 +107,17 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
     }
   }
 
-  if (notFound) {
+  if (notFound || loadError) {
     return (
       <div className="py-20 text-center">
-        <h1 className="font-display text-2xl">Order not found</h1>
+        <h1 className="font-display text-2xl">
+          {notFound ? "Order not found" : "Could not open order"}
+        </h1>
+        <p className="mt-2 text-sm text-ink-muted">
+          {notFound
+            ? "This order does not exist or was deleted. It may have been a test order."
+            : loadError}
+        </p>
         <Link
           href="/admin/orders"
           className="mt-5 inline-block text-xs font-semibold uppercase tracking-[0.12em] text-gold-deep"
@@ -110,6 +137,16 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
   }
 
   const nextStatuses = NEXT_STATUSES[order.order_status] ?? [];
+  const isAdmin = access?.role === "ADMIN";
+  const can = (permission: AdminAccess["permissions"][number]) =>
+    isAdmin || (access?.permissions.includes(permission) ?? false);
+  const canUpdateOrder = can("ORDER_UPDATE");
+  const canManagePayment = can("PAYMENT_MANAGE");
+  const discount = Number(order.discount_amount || 0);
+  const address = order.shipping_address_snapshot;
+  const customerEmail = order.contact_email || order.customer.email;
+  const customerName =
+    `${order.customer.first_name} ${order.customer.last_name}`.trim() || address.full_name;
 
   return (
     <>
@@ -118,7 +155,7 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
         className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-ink-muted hover:text-ink"
       >
         <ArrowLeft className="size-3.5" aria-hidden />
-        All orders
+        Back to orders
       </Link>
 
       <header className="mt-5 flex flex-wrap items-start justify-between gap-4 border-b border-line pb-6">
@@ -155,6 +192,11 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
           {error}
         </p>
       ) : null}
+      {notice ? (
+        <p role="status" className="mt-6 border border-line bg-gold-wash px-4 py-3 text-sm text-ink">
+          {notice}
+        </p>
+      ) : null}
 
       <div className="mt-8 lg:grid lg:grid-cols-[1fr_20rem] lg:gap-8">
         <div className="space-y-6">
@@ -163,7 +205,12 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
             <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink">
               Update status
             </h2>
-            {nextStatuses.length > 0 ? (
+            {!canUpdateOrder ? (
+              <p className="mt-3 text-sm text-ink-muted">
+                Currently {ORDER_STATUS_LABELS[order.order_status]}. Your account can view this
+                order but not change its status (needs the &ldquo;Order update&rdquo; permission).
+              </p>
+            ) : nextStatuses.length > 0 ? (
               <div className="mt-4 flex flex-wrap gap-2">
                 {nextStatuses.map((status) => (
                   <Button
@@ -176,7 +223,10 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
                         status === "CANCELLED"
                           ? window.prompt("Reason for cancelling (optional):") ?? undefined
                           : undefined;
-                      void run(() => updateOrderStatus(order.id, status, note || undefined));
+                      void run(
+                        () => updateOrderStatus(order.id, status, note || undefined),
+                        `Order marked ${ORDER_STATUS_LABELS[status]}.`
+                      );
                     }}
                   >
                     {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
@@ -189,7 +239,7 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
                 No further status changes are available from {ORDER_STATUS_LABELS[order.order_status]}.
               </p>
             )}
-            {nextStatuses.includes("CANCELLED") ? (
+            {canUpdateOrder && nextStatuses.includes("CANCELLED") ? (
               <p className="mt-3 text-xs text-stone">
                 Cancelling returns every item&rsquo;s stock to the catalogue and records the
                 movement.
@@ -206,6 +256,7 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
               {PAYMENT_METHOD_LABELS[order.payment_method]} · currently{" "}
               {order.payment_status.toLowerCase()}
             </p>
+            {canManagePayment ? (
             <div className="mt-4 flex flex-wrap gap-2">
               {PAYMENT_STATUSES.filter((status) => status !== order.payment_status).map(
                 (status) => (
@@ -214,7 +265,12 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
                     size="sm"
                     variant="secondary"
                     disabled={busy}
-                    onClick={() => void run(() => updateOrderPaymentStatus(order.id, status))}
+                    onClick={() =>
+                      void run(
+                        () => updateOrderPaymentStatus(order.id, status),
+                        `Payment marked ${status.toLowerCase()}.`
+                      )
+                    }
                   >
                     {status === "PAID" && (order.payment_method === "JAZZCASH" || order.payment_method === "EASYPAISA")
                       ? "Confirm Order"
@@ -223,9 +279,16 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
                 )
               )}
             </div>
-            <p className="mt-3 text-xs text-stone">
-              Mark paid only once cash has been collected or a transfer reconciled.
-            </p>
+            ) : (
+              <p className="mt-3 text-xs text-stone">
+                Changing payment status needs the &ldquo;Payment manage&rdquo; permission.
+              </p>
+            )}
+            {canManagePayment ? (
+              <p className="mt-3 text-xs text-stone">
+                Mark paid only once cash has been collected or a transfer reconciled.
+              </p>
+            ) : null}
           </section>
 
           {/* Items */}
@@ -251,7 +314,7 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
                     <p className="truncate text-ink">{item.product_name_snapshot}</p>
                     <p className="mt-0.5 text-xs text-stone">
                       {item.brand_name_snapshot ? `${item.brand_name_snapshot} · ` : ""}
-                      {item.variant_label} · {item.sku_snapshot}
+                      Size/variant: {item.variant_label || "—"} · {item.sku_snapshot}
                     </p>
                   </div>
                   <div className="shrink-0 text-right text-sm">
@@ -269,6 +332,14 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
                 <dt className="text-ink-muted">Subtotal</dt>
                 <dd className="tabular-nums">{formatPrice(order.subtotal)}</dd>
               </div>
+              {discount > 0 ? (
+                <div className="flex justify-between">
+                  <dt className="text-ink-muted">
+                    Discount{order.coupon_code ? ` (${order.coupon_code})` : ""}
+                  </dt>
+                  <dd className="tabular-nums">− {formatPrice(order.discount_amount)}</dd>
+                </div>
+              ) : null}
               <div className="flex justify-between">
                 <dt className="text-ink-muted">Delivery</dt>
                 <dd className="tabular-nums">{formatPrice(order.shipping_amount)}</dd>
@@ -380,10 +451,43 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
               Customer
             </h2>
             <p className="mt-3 text-sm font-medium text-ink">
-              {order.customer.first_name} {order.customer.last_name}
+              {customerName}
+              {order.customer.is_guest || order.customer.id === null ? (
+                <span className="ml-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-stone">
+                  Guest
+                </span>
+              ) : null}
             </p>
-            <p className="text-sm text-ink-muted">{order.customer.email}</p>
-            <p className="mt-1 text-sm text-ink-muted">{order.contact_phone}</p>
+            <dl className="mt-2 space-y-1.5 text-sm text-ink-muted">
+              <div className="flex gap-2">
+                <dt className="w-14 shrink-0 text-stone">Email</dt>
+                <dd className="min-w-0 break-all">
+                  {customerEmail ? (
+                    <a href={`mailto:${customerEmail}`} className="hover:text-ink">
+                      {customerEmail}
+                    </a>
+                  ) : (
+                    "—"
+                  )}
+                </dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="w-14 shrink-0 text-stone">Phone</dt>
+                <dd>
+                  {order.contact_phone ? (
+                    <a href={`tel:${order.contact_phone}`} className="hover:text-ink">
+                      {order.contact_phone}
+                    </a>
+                  ) : (
+                    "—"
+                  )}
+                </dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="w-14 shrink-0 text-stone">City</dt>
+                <dd>{address.city || "—"}</dd>
+              </div>
+            </dl>
           </section>
 
           <section className="border border-line bg-surface p-5">
@@ -399,7 +503,9 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
                 <>, {order.shipping_address_snapshot.address_line_2}</>
               ) : null}
               <br />
-              {order.shipping_address_snapshot.city}, {order.shipping_address_snapshot.province}
+              {[order.shipping_address_snapshot.city, order.shipping_address_snapshot.province]
+                .filter(Boolean)
+                .join(", ")}
               {order.shipping_address_snapshot.postal_code
                 ? ` ${order.shipping_address_snapshot.postal_code}`
                 : ""}

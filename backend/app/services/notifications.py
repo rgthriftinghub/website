@@ -177,6 +177,7 @@ def _order_context(order: "Order") -> dict[str, Any]:
     currency = "PKR"
     shipment = getattr(order, "shipment", None)
     context: dict[str, Any] = {
+        "order_id": str(order.id),
         "order_number": order.order_number,
         "order_status": str(order.order_status),
         "payment_status": str(order.payment_status),

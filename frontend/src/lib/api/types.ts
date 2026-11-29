@@ -443,10 +443,12 @@ export interface Order extends OrderSummary {
 }
 
 export interface OrderCustomer {
-  id: string;
-  email: string;
+  /** Null for guest checkouts. */
+  id: string | null;
+  email: string | null;
   first_name: string;
   last_name: string;
+  is_guest?: boolean;
 }
 
 export interface AdminOrderSummary extends OrderSummary {

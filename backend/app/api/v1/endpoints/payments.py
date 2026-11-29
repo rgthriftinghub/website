@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 from fastapi import Depends
 
 from app.db.session import get_db
-from app.api.v1.dependencies import require_staff
+from app.api.v1.dependencies import require_permission
+from app.models.enums import Permission
 from app.models.enums import PaymentProvider
 from app.models.user import User
 from app.payments import service as payment_service
@@ -37,7 +38,7 @@ router = APIRouter()
 def manually_update_order_payment(
     order_id: uuid.UUID,
     payload: PaymentStatusUpdate,
-    actor: User = Depends(require_staff),
+    actor: User = Depends(require_permission(Permission.PAYMENT_MANAGE)),
     db: Session = Depends(get_db),
 ) -> OrderAdminRead:
     """Staff confirmation/rejection for offline wallet and other payments."""

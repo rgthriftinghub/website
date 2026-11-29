@@ -201,8 +201,8 @@ export function updateOrderPaymentStatus(
   paymentStatus: PaymentStatus,
   note?: string
 ): Promise<AdminOrder> {
-  return apiRequest<AdminOrder>(`/payments/manual-status/${orderId}`, {
-    method: "POST",
+  return apiRequest<AdminOrder>(`/admin/orders/${orderId}/payment-status`, {
+    method: "PUT",
     body: { payment_status: paymentStatus, note: note ?? null },
   });
 }

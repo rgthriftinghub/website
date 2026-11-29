@@ -402,3 +402,36 @@ def test_unknown_admin_order_id_is_404(client, db, admin_credentials):
     sign_in(client, admin.email, admin_password)
 
     assert client.get(f"/api/v1/admin/orders/{uuid.uuid4()}").status_code == 404
+
+
+def test_processing_can_go_straight_to_dispatched(client, db, admin_credentials):
+    order, _ = _as_admin(client, db, admin_credentials)
+
+    for status in ("PROCESSING", "DISPATCHED", "DELIVERED"):
+        response = client.put(
+            f"/api/v1/admin/orders/{order['id']}/status", json={"status": status}
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["order_status"] == status
+
+
+def test_staff_view_only_can_open_order_but_not_change_payment(client, db, staff_credentials):
+    buyer, buyer_password = create_user(db, UserRole.CUSTOMER)
+    sign_in(client, buyer.email, buyer_password)
+    order, _ = place_order(client, db, buyer)
+
+    client.cookies.clear()
+    staff, staff_password = staff_credentials
+    sign_in(client, staff.email, staff_password)
+
+    detail = client.get(f"/api/v1/admin/orders/{order['id']}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["shipping_address_snapshot"]["city"]
+
+    # Both payment routes need PAYMENT_MANAGE; plain staff are refused.
+    for method, url in (
+        ("put", f"/api/v1/admin/orders/{order['id']}/payment-status"),
+        ("post", f"/api/v1/payments/manual-status/{order['id']}"),
+    ):
+        response = getattr(client, method)(url, json={"payment_status": "PAID"})
+        assert response.status_code == 403, (url, response.text)
