@@ -60,6 +60,26 @@ def update_staff(user_id: uuid.UUID,payload: StaffPermissionsUpdate,actor: User=
     permissions.grant(db,user_id,payload.permissions,granted_by=actor)
     return _staff_read(db,db.get(User,user_id))
 
+def _customer_orders(db: Session, user: User) -> list[Order]:
+    """Orders on the account plus guest orders placed with the same email.
+
+    Guest checkout stores only the contact email (user_id is NULL), so matching
+    on user_id alone showed customers with 0 orders. Newest first.
+    """
+    email=(user.email or "").strip().lower()
+    condition=Order.user_id==user.id
+    if email:
+        condition=or_(condition,(Order.user_id.is_(None))&(func.lower(Order.contact_email)==email))
+    return list(db.execute(select(Order).where(condition).order_by(Order.created_at.desc())).scalars().all())
+
+
+def _lifetime_spend(orders: list[Order]) -> float:
+    def status(order: Order) -> str:
+        value=order.order_status
+        return str(getattr(value,"value",value))
+    return float(sum((o.total_amount for o in orders if status(o)!="CANCELLED"),start=0))
+
+
 @customers_router.get("")
 def list_customers(query: Annotated[CustomerListQuery,Query()],actor:User=Depends(require_permission(Permission.CUSTOMER_VIEW)),db: Session=Depends(get_db)):
     from app.models.enums import CustomerSegment
@@ -70,8 +90,8 @@ def list_customers(query: Annotated[CustomerListQuery,Query()],actor:User=Depend
     users=db.execute(stmt.order_by(User.created_at.desc()).offset((query.page-1)*query.page_size).limit(query.page_size)).scalars().all()
     items=[]
     for u in users:
-        orders=db.execute(select(Order).where(Order.user_id==u.id).order_by(Order.created_at.desc())).scalars().all()
-        spent=sum((o.total_amount for o in orders if str(o.order_status) not in {"CANCELLED"}), start=0)
+        orders=_customer_orders(db,u)
+        spent=_lifetime_spend(orders)
         items.append({"id":u.id,"email":u.email,"first_name":u.first_name,"last_name":u.last_name,"phone":u.phone,"order_count":len(orders),"total_spent":float(spent),"last_order_at":orders[0].created_at if orders else None,"segment":"LOYAL" if len(orders)>=5 else "REPEAT" if len(orders)>=2 else "NEW","created_at":u.created_at})
     return Page.build(items=items,page=query.page,page_size=query.page_size,total=total)
 
@@ -82,9 +102,9 @@ def get_customer(customer_id:uuid.UUID,actor:User=Depends(require_permission(Per
     from app.services.addresses import list_addresses
     user=db.get(User,customer_id)
     if user is None or user.role is not UserRole.CUSTOMER: from app.services.exceptions import NotFoundError; raise NotFoundError("Customer not found")
-    orders=db.execute(select(Order).where(Order.user_id==user.id).order_by(Order.created_at.desc())).scalars().all()
+    orders=_customer_orders(db,user)
     notes=db.execute(select(CustomerNote).where(CustomerNote.customer_id==user.id).order_by(CustomerNote.created_at.desc())).scalars().all()
-    spent=sum((o.total_amount for o in orders if str(o.order_status)!="CANCELLED"),start=0)
+    spent=_lifetime_spend(orders)
     return {"id":user.id,"email":user.email,"first_name":user.first_name,"last_name":user.last_name,"phone":user.phone,"order_count":len(orders),"total_spent":float(spent),"last_order_at":orders[0].created_at if orders else None,"segment":"LOYAL" if len(orders)>=5 else "REPEAT" if len(orders)>=2 else "NEW","created_at":user.created_at,"is_active":user.is_active,"is_verified":user.is_verified,"last_login_at":user.last_login_at,"addresses":list_addresses(db,user.id),"orders":[{"id":o.id,"order_number":o.order_number,"order_status":o.order_status,"payment_status":o.payment_status,"total_amount":o.total_amount,"item_count":o.item_count,"created_at":o.created_at} for o in orders],"wishlist":[str(row.product_id) for row in db.execute(select(WishlistItem).where(WishlistItem.user_id==user.id)).scalars().all()],"notes":notes}
 
 @customers_router.get("/{customer_id}/notes")

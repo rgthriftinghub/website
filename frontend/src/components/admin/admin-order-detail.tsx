@@ -145,6 +145,7 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
   const discount = Number(order.discount_amount || 0);
   const address = order.shipping_address_snapshot;
   const customerEmail = order.contact_email || order.customer.email;
+  const customerPhone = order.contact_phone || order.shipping_address_snapshot?.phone || "";
   const customerName =
     `${order.customer.first_name} ${order.customer.last_name}`.trim() || address.full_name;
 
@@ -474,9 +475,9 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
               <div className="flex gap-2">
                 <dt className="w-14 shrink-0 text-stone">Phone</dt>
                 <dd>
-                  {order.contact_phone ? (
-                    <a href={`tel:${order.contact_phone}`} className="hover:text-ink">
-                      {order.contact_phone}
+                  {customerPhone ? (
+                    <a href={`tel:${customerPhone}`} className="hover:text-ink">
+                      {customerPhone}
                     </a>
                   ) : (
                     "—"

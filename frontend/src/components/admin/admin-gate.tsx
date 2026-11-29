@@ -24,6 +24,14 @@ export function useAdminUser(): User | null {
  * cannot be the only thing standing between a customer and the data.
  */
 export function AdminGate({ children }: { children: ReactNode }) {
+  // The admin layout already wraps every page in a gate. Pages that add their
+  // own would otherwise check twice and print "Signed in as" twice.
+  const parentUser = useContext(AdminUserContext);
+  if (parentUser) return <>{children}</>;
+  return <CheckedAdminGate>{children}</CheckedAdminGate>;
+}
+
+function CheckedAdminGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ status: "checking" });
 
   useEffect(() => {
