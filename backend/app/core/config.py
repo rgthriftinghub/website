@@ -16,6 +16,10 @@ class Settings(BaseSettings):
         env_file=("../.env", ".env"), env_file_encoding="utf-8", extra="ignore"
     )
     environment: str = "development"
+    # Where uploaded product photos are stored. Production keeps them in a
+    # persistent folder outside the deployed code (see deploy-8). When unset,
+    # backend/uploads is used, which is a symlink to that folder on the server.
+    uploads_dir: str | None = None
     database_url: str
     secret_key: str
     jwt_secret_key: str

@@ -1,6 +1,5 @@
 import asyncio
 import logging
-from pathlib import Path
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request, status
@@ -86,9 +85,9 @@ app = FastAPI(
     openapi_url=None if settings.is_production else "/openapi.json",
 )
 
-# Product uploads live beside (not inside) the replaceable application package,
-# so ordinary backend deployments retain them.
-PRODUCT_MEDIA_DIR = Path(__file__).resolve().parents[1] / "uploads" / "products"
+# Product uploads live outside the replaceable application package (see
+# app/core/media.py), so deployments never touch them.
+from app.core.media import PRODUCT_MEDIA_DIR  # noqa: E402
 PRODUCT_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/api/v1/media/products", StaticFiles(directory=PRODUCT_MEDIA_DIR), name="product-media")
 

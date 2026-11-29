@@ -1,6 +1,5 @@
 """Staff catalogue management."""
 import uuid
-from pathlib import Path
 from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
@@ -19,7 +18,7 @@ from app.services import catalog as catalog_service
 from app.services import permissions as permission_service
 
 router = APIRouter()
-PRODUCT_MEDIA_DIR = Path(__file__).resolve().parents[5] / "uploads" / "products"
+from app.core.media import PRODUCT_MEDIA_DIR  # noqa: E402
 MAX_PRODUCT_IMAGE_BYTES = 8 * 1024 * 1024
 IMAGE_TYPES = {
     "image/jpeg": (".jpg", (b"\xff\xd8\xff",)),

@@ -4,7 +4,7 @@
  * Kept apart from `page.tsx` so the page stays a readable list of sections.
  */
 
-import Image from "next/image";
+import { MediaImage as Image } from "@/components/ui/media-image";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
@@ -96,7 +96,9 @@ export function Lookbook({ products = [], copy = DEFAULT_LOOKBOOK_COPY }: { prod
         ? [{ src: image.image_url, alt: image.alt_text ?? product.name, caption: product.category.name, href: `/shop/${product.slug}` }]
         : [];
     });
-  const plates = productPlates.length ? productPlates.slice(0, 5) : EDITORIAL_PLATES.slice(0, 5);
+  // Always five plates so the grid has no empty cell: product photos first,
+  // topped up with editorial plates when fewer than five products have photos.
+  const plates = [...productPlates, ...EDITORIAL_PLATES].slice(0, 5);
 
   return (
     <section className="border-b border-line bg-surface py-16 sm:py-24">
@@ -123,13 +125,13 @@ export function Lookbook({ products = [], copy = DEFAULT_LOOKBOOK_COPY }: { prod
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:col-span-8 lg:grid-cols-3">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:col-span-8 lg:grid-cols-4">
             {plates.map((plate, index) => (
               <Link
-                key={plate.src}
+                key={`${index}-${plate.src}`}
                 href={plate.href ?? "/shop"}
                 className={
-                  // The first plate is tall; the rest fill around it.
+                  // The first plate is tall (2x2); the other four fill a 2x2 block beside it.
                   index === 0
                     ? "group relative col-span-2 aspect-[4/5] overflow-hidden bg-paper-alt lg:col-span-2 lg:row-span-2 lg:aspect-auto"
                     : "group relative aspect-[4/5] overflow-hidden bg-paper-alt"
