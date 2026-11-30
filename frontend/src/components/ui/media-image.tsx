@@ -45,7 +45,7 @@ function MediaPlaceholder({ fill, label }: { fill: boolean; label: string }) {
     >
       {/* Plain img: the placeholder must never depend on the optimizer itself. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/brand/logo.png" alt="" aria-hidden className="h-14 w-auto opacity-25 grayscale" />
+      <img src="/brand/logo-sm.png" alt="" aria-hidden className="h-14 w-auto opacity-25 grayscale" />
     </span>
   );
 }

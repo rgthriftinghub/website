@@ -80,6 +80,33 @@ def _lifetime_spend(orders: list[Order]) -> float:
     return float(sum((o.total_amount for o in orders if status(o)!="CANCELLED"),start=0))
 
 
+def _customer_order_stats(db: Session, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, tuple[int, float, object]]:
+    """Order count, lifetime spend and last order date for a page of customers.
+
+    One grouped query for the whole page instead of one query per customer.
+    Matches the same orders as _customer_orders: the account's own orders plus
+    guest orders placed with the same email.
+    """
+    if not user_ids:
+        return {}
+    from sqlalchemy import and_, case
+    from app.models.enums import OrderStatus
+    matches=or_(Order.user_id==User.id,and_(Order.user_id.is_(None),func.lower(Order.contact_email)==func.lower(func.trim(User.email))))
+    rows=db.execute(
+        select(
+            User.id,
+            func.count(Order.id),
+            func.coalesce(func.sum(case((Order.order_status!=OrderStatus.CANCELLED,Order.total_amount),else_=0)),0),
+            func.max(Order.created_at),
+        )
+        .select_from(User)
+        .join(Order,matches)
+        .where(User.id.in_(user_ids))
+        .group_by(User.id)
+    ).all()
+    return {uid:(int(count),float(spent),last_at) for uid,count,spent,last_at in rows}
+
+
 @customers_router.get("")
 def list_customers(query: Annotated[CustomerListQuery,Query()],actor:User=Depends(require_permission(Permission.CUSTOMER_VIEW)),db: Session=Depends(get_db)):
     from app.models.enums import CustomerSegment
@@ -88,11 +115,11 @@ def list_customers(query: Annotated[CustomerListQuery,Query()],actor:User=Depend
         term=f"%{query.search.strip()}%"; stmt=stmt.where(or_(User.email.ilike(term),User.first_name.ilike(term),User.last_name.ilike(term),User.phone.ilike(term)))
     total=db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     users=db.execute(stmt.order_by(User.created_at.desc()).offset((query.page-1)*query.page_size).limit(query.page_size)).scalars().all()
+    stats=_customer_order_stats(db,[u.id for u in users])
     items=[]
     for u in users:
-        orders=_customer_orders(db,u)
-        spent=_lifetime_spend(orders)
-        items.append({"id":u.id,"email":u.email,"first_name":u.first_name,"last_name":u.last_name,"phone":u.phone,"order_count":len(orders),"total_spent":float(spent),"last_order_at":orders[0].created_at if orders else None,"segment":"LOYAL" if len(orders)>=5 else "REPEAT" if len(orders)>=2 else "NEW","created_at":u.created_at})
+        count,spent,last_at=stats.get(u.id,(0,0.0,None))
+        items.append({"id":u.id,"email":u.email,"first_name":u.first_name,"last_name":u.last_name,"phone":u.phone,"order_count":count,"total_spent":spent,"last_order_at":last_at,"segment":"LOYAL" if count>=5 else "REPEAT" if count>=2 else "NEW","created_at":u.created_at})
     return Page.build(items=items,page=query.page,page_size=query.page_size,total=total)
 
 @customers_router.get("/{customer_id}")

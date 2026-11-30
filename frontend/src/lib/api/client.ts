@@ -98,11 +98,18 @@ function describe(detail: unknown, status: number): string {
   return `Request failed with status ${status}`;
 }
 
+// Server-side renders give up on a stuck API call instead of holding the page
+// open until nginx times out the whole request.
+const SERVER_TIMEOUT_MS = 10_000;
+
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { body, revalidate, headers, ...rest } = options;
+  const signal =
+    rest.signal ?? (typeof window === "undefined" ? AbortSignal.timeout(SERVER_TIMEOUT_MS) : undefined);
 
   const response = await fetch(`${resolveBaseUrl()}${path}`, {
     ...rest,
+    ...(signal ? { signal } : {}),
     // Send the HTTP-only session cookie on every request.
     credentials: "include",
     headers: {

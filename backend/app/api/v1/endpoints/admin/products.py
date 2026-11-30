@@ -83,8 +83,17 @@ async def upload_product_image(file: UploadFile = File(...)):
         from app.services.exceptions import InvalidRequestError
         raise InvalidRequestError("The uploaded file is not a valid WebP image.")
 
+    from starlette.concurrency import run_in_threadpool
+    from app.core.images import optimize_image
+    try:
+        # Resizing is CPU work; keep it off the event loop.
+        content, extension = await run_in_threadpool(optimize_image, content, spec[0], png_to_webp=True)
+    except ValueError:
+        from app.services.exceptions import InvalidRequestError
+        raise InvalidRequestError("The uploaded file could not be read as an image.")
+
     PRODUCT_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-    filename = f"{uuid.uuid4().hex}{spec[0]}"
+    filename = f"{uuid.uuid4().hex}{extension}"
     (PRODUCT_MEDIA_DIR / filename).write_bytes(content)
     return {"image_url": f"/api/v1/media/products/{filename}"}
 

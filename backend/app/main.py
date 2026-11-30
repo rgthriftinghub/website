@@ -132,4 +132,24 @@ def _register_error_handler(exc_type: type[Exception], status_code: int) -> None
 for _exc_type, _status_code in _ERROR_STATUS:
     _register_error_handler(_exc_type, _status_code)
 
+
+from sqlalchemy.exc import IntegrityError  # noqa: E402
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(_: Request, exc: IntegrityError) -> JSONResponse:
+    """A unique or foreign-key clash that slipped past a service's own checks.
+
+    Example: editing a variant to a size that another variant of the same
+    product already has. That is a user mistake, so it is reported as 409 with
+    a readable message instead of a 500 "Internal Server Error".
+    """
+    logger.warning("Integrity error returned as 409: %s", str(exc.orig).splitlines()[0] if exc.orig else exc)
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={
+            "detail": "This change clashes with an existing record (for example two variants with the same size, waist and colour). Nothing was saved."
+        },
+    )
+
 app.include_router(api_router, prefix="/api/v1")

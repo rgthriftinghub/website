@@ -19,6 +19,10 @@ pyjwt>=2.10,<3.0
 # in the slim container image.
 reportlab>=4.2,<6.0
 
+# Product photo resizing at upload time. Already installed as a reportlab
+# dependency; listed explicitly because app/core/images.py imports it.
+pillow>=10.0
+
 # Excel export and import. Pure Python, no system libraries needed.
 openpyxl>=3.1,<4.0
 

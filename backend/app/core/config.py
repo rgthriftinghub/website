@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     # Keep an active staff work session alive through a normal workday. The
     # cookie remains HTTP-only and Secure in production; deployments can still
     # override this with ACCESS_TOKEN_EXPIRE_MINUTES.
-    access_token_expire_minutes: int = 30
+    access_token_expire_minutes: int = 480
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 
     # Session cookie carrying the access token. HTTP-only always; Secure is
