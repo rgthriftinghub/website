@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import { AdminCategoryDeleteDialog } from "@/components/admin/admin-category-delete-dialog";
 import { AdminCategoryEditForm } from "@/components/admin/admin-category-edit-form";
+import { AdminCategoryPicture } from "@/components/admin/admin-category-picture";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
 import { MediaImage as Image } from "@/components/ui/media-image";
@@ -55,6 +56,7 @@ export function AdminTaxonomy({ view }: { view: View }) {
   const isAdmin = access?.role === "ADMIN";
   const canEdit = isAdmin || (access?.permissions.includes("PRODUCT_UPDATE") ?? false);
   const canCreate = isAdmin || (access?.permissions.includes("PRODUCT_CREATE") ?? false);
+  const canManageHomepage = isAdmin || (access?.permissions.includes("SETTINGS_MANAGE") ?? false);
 
   useEffect(() => {
     getAdminAccess().then(setAccess).catch(() => setAccess(null));
@@ -278,6 +280,20 @@ export function AdminTaxonomy({ view }: { view: View }) {
                       >
                         {category.is_active ? "Deactivate" : "Activate"}
                       </button>
+                      <AdminCategoryPicture
+                        category={category}
+                        canManageHomepage={canManageHomepage}
+                        className={actionClass}
+                        onChanged={(message) => {
+                          setError(null);
+                          setNotice(message);
+                          void reloadCategories();
+                        }}
+                        onError={(message) => {
+                          setNotice("");
+                          setError(message);
+                        }}
+                      />
                     </>
                   ) : null}
                   {canCreate ? (
