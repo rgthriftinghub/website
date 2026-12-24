@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { MediaImage as Image } from "@/components/ui/media-image";
 import { runLimited } from "@/lib/image-upload";
 import { archiveAdminProduct, createAdminProduct, getAdminProduct, listAdminCategories, listAdminProducts, updateAdminProduct, uploadAdminProductImage } from "@/lib/api/catalog";
-import type { CategoryDetail, ProductAdmin, ProductCondition } from "@/lib/api/types";
+import type { CategoryDetail, ProductAdmin, ProductCondition, ProductType } from "@/lib/api/types";
 
 const PHOTOS = [
   ["blouse-pale-pink.png", "Pale pink button shirt"],
@@ -51,6 +51,24 @@ const ITEMS = [
   [PHOTOS[15][0], "Charcoal Pinstripe Blazer", 5800, "JACKET"],
   [PHOTOS[16][0], "Pink Cropped Blazer", 5200, "JACKET"],
 ] as const;
+
+/** Choices in the "Product type" dropdown. Keep in step with the shop filter in shop-controls.tsx. */
+const PRODUCT_TYPES: ReadonlyArray<readonly [ProductType, string]> = [
+  ["SHIRT", "Shirt / blouse"],
+  ["T_SHIRT", "T-shirt"],
+  ["POLO", "Polo"],
+  ["SWEATER", "Sweater / knitwear"],
+  ["HOODIE", "Hoodie"],
+  ["JACKET", "Jacket / blazer"],
+  ["TROUSERS", "Trousers"],
+  ["JEANS", "Jeans"],
+  ["SHORTS", "Shorts"],
+  ["DRESS", "Dress"],
+  ["SKIRT", "Skirt"],
+  ["ACTIVEWEAR", "Activewear"],
+  ["FOOTWEAR", "Footwear"],
+  ["ACCESSORY", "Accessory"],
+];
 
 const imageUrl = (file: string) => `/products/owner-uploaded/${encodeURIComponent(file)}`;
 const slugify = (value: string) => value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -261,7 +279,7 @@ export function AdminProductEditor({ productId }: { productId?: string }) {
       <label className="block text-sm">Condition grade<select value={condition} onChange={(e) => setCondition(e.target.value as ProductCondition)} className="mt-1 block h-11 w-full border border-line bg-white px-3"><option value="PREMIUM_PLUS">Premium Plus</option><option value="PREMIUM">Premium</option><option value="EXCELLENT">Excellent</option><option value="GOOD">Good</option></select></label>
       {product ? <label className="block text-sm">Item code<input required value={itemCode} onChange={(e) => setItemCode(e.target.value)} pattern="[A-Za-z0-9-]+" maxLength={32} className="mt-1 block h-11 w-full border border-line px-3 font-mono" /></label> : <p className="text-xs text-ink-muted">A unique item code will be generated automatically.</p>}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={singlePiece} onChange={(e) => setSinglePiece(e.target.checked)} /> Single-piece item (maximum one unit in stock)</label>
-      {!product ? <label className="block text-sm">Product type<select value={productType} onChange={(e) => setProductType(e.target.value)} className="mt-1 block h-11 w-full border border-line bg-white px-3"><option value="SHIRT">Shirt / blouse</option><option value="SWEATER">Sweater / knitwear</option><option value="JACKET">Jacket / blazer</option><option value="DRESS">Dress</option></select></label> : null}
+      {!product ? <label className="block text-sm">Product type<select value={productType} onChange={(e) => setProductType(e.target.value)} className="mt-1 block h-11 w-full border border-line bg-white px-3">{PRODUCT_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label> : null}
       <section className="space-y-3 border border-line p-4">
         <div><h2 className="text-sm font-medium">Available sizes and stock</h2><p className="mt-1 text-xs text-ink-muted">Add each size once and set its available quantity.</p></div>
         <div className="space-y-2">{sizeRows.map((row, index) => <div key={row.existing?.id ?? `new-${index}`} className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">

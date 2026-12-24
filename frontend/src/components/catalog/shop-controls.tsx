@@ -23,13 +23,18 @@ const GENDERS = ["MEN", "WOMEN", "UNISEX", "KIDS"] as const;
 // They remain valid backend enum values so any historical record stays readable.
 const PRODUCT_TYPES = [
   "JEANS",
+  "TROUSERS",
+  "SHORTS",
   "SHIRT",
   "T_SHIRT",
+  "POLO",
   "JACKET",
   "HOODIE",
   "SWEATER",
   "DRESS",
+  "SKIRT",
   "ACTIVEWEAR",
+  "FOOTWEAR",
   "ACCESSORY",
 ] as const;
 
