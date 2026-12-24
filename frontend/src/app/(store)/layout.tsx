@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { connection } from "next/server";
 
+import { MetaPixel } from "@/components/analytics/meta-pixel";
 import { StoreShell } from "@/components/layout/store-shell";
 
 /**
@@ -17,5 +18,10 @@ import { StoreShell } from "@/components/layout/store-shell";
  */
 export default async function StoreLayout({ children }: { children: ReactNode }) {
   await connection();
-  return <StoreShell>{children}</StoreShell>;
+  return (
+    <>
+      <MetaPixel />
+      <StoreShell>{children}</StoreShell>
+    </>
+  );
 }
