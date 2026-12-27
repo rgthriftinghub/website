@@ -16,6 +16,9 @@ import { formatDateTime, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Sale } from "@/lib/api/types";
 
+/** A campaign can name many products; the list only previews them. */
+const TARGETS_SHOWN = 3;
+
 const FILTERS = [
   { value: "", label: "All" },
   { value: "live", label: "Live" },
@@ -148,9 +151,12 @@ export function AdminSales() {
                     <td className="px-4 py-3 text-ink">{discountLabel(sale)}</td>
                     <td className="px-4 py-3">
                       <ul className="space-y-0.5 text-xs text-ink-muted">
-                        {sale.targets.map((target) => (
+                        {sale.targets.slice(0, TARGETS_SHOWN).map((target) => (
                           <li key={target.id}>{target.label ?? target.target_type}</li>
                         ))}
+                        {sale.targets.length > TARGETS_SHOWN ? (
+                          <li>+{sale.targets.length - TARGETS_SHOWN} more</li>
+                        ) : null}
                       </ul>
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums text-ink">

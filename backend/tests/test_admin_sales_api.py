@@ -127,3 +127,27 @@ def test_manual_sale_price_counts_as_on_sale(admin_client, db, product):
 
 def test_staff_without_permission_cannot_open_sales(staff_client):
     assert staff_client.get(URL).status_code == 403
+
+
+def test_sale_on_selected_products_can_be_created_and_changed(admin_client, db, product):
+    second, third = (
+        factories.make_product(
+            db, category=product.category, sale_price=None, variants=(("M", None, 3),)
+        )
+        for _ in range(2)
+    )
+
+    def targets(*rows):
+        return [{"target_type": "PRODUCT", "product_id": str(row.id)} for row in rows]
+
+    created = admin_client.post(URL, json=payload(targets=targets(product, second)))
+    assert created.status_code == 200, created.text
+    assert created.json()["affected_product_count"] == 2
+    assert {row["id"] for row in on_sale(admin_client)} == {str(product.id), str(second.id)}
+
+    # Keeping one product, dropping one, and adding one in a single save.
+    edited = admin_client.put(
+        f"{URL}/{created.json()['id']}", json=payload(targets=targets(second, third))
+    )
+    assert edited.status_code == 200, edited.text
+    assert {row["id"] for row in on_sale(admin_client)} == {str(second.id), str(third.id)}

@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { AdminProductPicker, type PickedProducts } from "@/components/admin/admin-product-picker";
 import { Button } from "@/components/ui/button";
 import { createSale, getSale, updateSale } from "@/lib/api/admin";
 import { listAdminBrands, listAdminCategories } from "@/lib/api/catalog";
@@ -80,6 +81,7 @@ export function AdminSaleForm({ saleId, flash = false }: { saleId?: string; flas
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
   const [brandId, setBrandId] = useState("");
+  const [pickedProducts, setPickedProducts] = useState<PickedProducts>({});
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
@@ -128,6 +130,13 @@ export function AdminSaleForm({ saleId, flash = false }: { saleId?: string; flas
           setCategoryId(first.category_id ?? "");
           setSubcategoryId(first.subcategory_id ?? "");
           setBrandId(first.brand_id ?? "");
+          setPickedProducts(
+            Object.fromEntries(
+              sale.targets.flatMap((entry) =>
+                entry.product_id ? [[entry.product_id, entry.label ?? "Product"]] : []
+              )
+            )
+          );
         }
       })
       .catch(() => {
@@ -162,7 +171,8 @@ export function AdminSaleForm({ saleId, flash = false }: { saleId?: string; flas
     targetType === "STORE" ||
     (targetType === "CATEGORY" && categoryId) ||
     (targetType === "SUBCATEGORY" && subcategoryId) ||
-    (targetType === "BRAND" && brandId);
+    (targetType === "BRAND" && brandId) ||
+    (targetType === "PRODUCT" && Object.keys(pickedProducts).length > 0);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -187,7 +197,10 @@ export function AdminSaleForm({ saleId, flash = false }: { saleId?: string; flas
       starts_at: new Date(startsAt).toISOString(),
       ends_at: endsAt ? new Date(endsAt).toISOString() : null,
       badge_text: badgeText.trim() || null,
-      targets: [target],
+      targets:
+        targetType === "PRODUCT"
+          ? Object.keys(pickedProducts).map((id) => ({ target_type: "PRODUCT", product_id: id }))
+          : [target],
     };
 
     try {
@@ -330,6 +343,7 @@ export function AdminSaleForm({ saleId, flash = false }: { saleId?: string; flas
               <option value="CATEGORY">A category</option>
               <option value="SUBCATEGORY">A subcategory</option>
               <option value="BRAND">A brand</option>
+              <option value="PRODUCT">Selected products</option>
             </select>
           </label>
 
@@ -393,6 +407,14 @@ export function AdminSaleForm({ saleId, flash = false }: { saleId?: string; flas
             </label>
           ) : null}
         </div>
+
+        {targetType === "PRODUCT" ? (
+          <AdminProductPicker
+            categories={categories}
+            picked={pickedProducts}
+            onChange={setPickedProducts}
+          />
+        ) : null}
       </section>
 
       <section className="border border-line bg-surface p-5">
