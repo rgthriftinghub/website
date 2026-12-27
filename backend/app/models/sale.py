@@ -102,6 +102,13 @@ class Sale(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         return self.ends_at is None or self.ends_at > now
 
     @property
+    def is_live_now(self) -> bool:
+        """`is_live` at the current moment, for API responses."""
+        from app.core.timezones import utc_now
+
+        return self.is_live(utc_now())
+
+    @property
     def is_scheduled(self) -> bool:
         """Configured and enabled, but its start time has not arrived."""
         from app.core.timezones import utc_now
@@ -176,6 +183,14 @@ class SaleTarget(UUIDPrimaryKeyMixin, Base):
     category: Mapped["Category | None"] = relationship()
     subcategory: Mapped["Subcategory | None"] = relationship()
     brand: Mapped["Brand | None"] = relationship()
+
+    @property
+    def label(self) -> str:
+        """What this target covers, in words the admin list can show."""
+        if self.target_type is SaleTargetType.STORE:
+            return "Entire store"
+        entity = self.product or self.category or self.subcategory or self.brand
+        return entity.name if entity is not None else str(self.target_type)
 
     @property
     def specificity(self) -> int:

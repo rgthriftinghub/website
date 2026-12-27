@@ -40,7 +40,7 @@ function buildNav(categories: Category[]): NavItem[] {
       ],
     },
     { label: "New In", href: "/shop?is_new_arrival=true" },
-    { label: "Sale", href: "/shop?sort=price_low" },
+    { label: "Sale", href: "/shop?is_on_sale=true" },
   ];
 }
 

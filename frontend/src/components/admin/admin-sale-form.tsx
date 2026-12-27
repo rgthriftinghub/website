@@ -57,19 +57,23 @@ function defaultStart(): string {
   return toLocalInput(new Date().toISOString());
 }
 
-export function AdminSaleForm({ saleId }: { saleId?: string }) {
+function oneDayFromNow(): string {
+  return toLocalInput(new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString());
+}
+
+export function AdminSaleForm({ saleId, flash = false }: { saleId?: string; flash?: boolean }) {
   const router = useRouter();
   const editing = Boolean(saleId);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [saleType, setSaleType] = useState<SaleType>("STANDARD");
+  const [saleType, setSaleType] = useState<SaleType>(flash ? "FLASH" : "STANDARD");
   const [discountType, setDiscountType] = useState<DiscountType>("PERCENTAGE");
   const [discountValue, setDiscountValue] = useState("10");
-  const [priority, setPriority] = useState("10");
+  const [priority, setPriority] = useState(flash ? "100" : "10");
   const [badgeText, setBadgeText] = useState("");
   const [startsAt, setStartsAt] = useState(defaultStart);
-  const [endsAt, setEndsAt] = useState("");
+  const [endsAt, setEndsAt] = useState(() => (flash ? oneDayFromNow() : ""));
   const [isActive, setIsActive] = useState(true);
 
   const [targetType, setTargetType] = useState<SaleTargetType>("STORE");
@@ -491,7 +495,7 @@ export function AdminFlashSaleForm() {
           than scheduled.
         </p>
       </div>
-      <AdminSaleForm />
+      <AdminSaleForm flash />
     </div>
   );
 }

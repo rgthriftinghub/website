@@ -110,6 +110,9 @@ def _apply_filters(stmt: Select, query: ProductQuery, *, include_inactive: bool)
         stmt = stmt.where(Product.is_featured.is_(query.is_featured))
     if query.is_new_arrival is not None:
         stmt = stmt.where(Product.is_new_arrival.is_(query.is_new_arrival))
+    if query.is_on_sale is not None:
+        on_sale = sales.on_sale_condition()
+        stmt = stmt.where(on_sale if query.is_on_sale else ~on_sale)
 
     if query.min_price is not None:
         stmt = stmt.where(EFFECTIVE_PRICE >= query.min_price)

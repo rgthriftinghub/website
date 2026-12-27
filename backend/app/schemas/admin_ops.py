@@ -268,8 +268,9 @@ class SaleRead(BaseModel):
     updated_at: datetime
     targets: list[SaleTargetRead] = Field(default_factory=list)
     # Computed: whether the campaign is running right now, per the same predicate
-    # the pricing engine uses.
-    is_live: bool = False
+    # the pricing engine uses. Read from the `is_live_now` property because
+    # `Sale.is_live` is a method that takes a time.
+    is_live: bool = Field(default=False, validation_alias="is_live_now")
     is_scheduled: bool = False
     affected_product_count: int = 0
 

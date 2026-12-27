@@ -50,6 +50,8 @@ class ProductQuery(BaseModel):
 
     is_featured: bool | None = None
     is_new_arrival: bool | None = None
+    # Discounted right now, by a live campaign or by the product's own sale price.
+    is_on_sale: bool | None = None
 
     min_price: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
     max_price: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)

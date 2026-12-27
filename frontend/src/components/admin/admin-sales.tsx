@@ -176,6 +176,9 @@ export function AdminSales() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-2">
+                        <ButtonLink href={`/admin/sales/${sale.id}/edit`} variant="secondary">
+                          Edit
+                        </ButtonLink>
                         <Button
                           variant="secondary"
                           disabled={busyId === sale.id}

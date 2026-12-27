@@ -40,7 +40,7 @@ async function loadHomeData(): Promise<HomeData> {
     listBrands().catch(() => []),
     listProducts({ is_new_arrival: true, page_size: 8 }).catch(() => null),
     listProducts({ is_featured: true, page_size: 4 }).catch(() => null),
-    listProducts({ sort: "price_low", page_size: 12 }).catch(() => null),
+    listProducts({ is_on_sale: true, sort: "price_low", page_size: 12 }).catch(() => null),
     // Saved homepage edits; on any failure the hardcoded defaults are shown.
     getHomepageContent().catch(() => ({})),
   ]);
@@ -50,7 +50,7 @@ async function loadHomeData(): Promise<HomeData> {
     brands,
     newArrivals: newArrivals?.items ?? [],
     featured: featured?.items ?? [],
-    // The sale rail is derived from the discount flag the API already returns.
+    // The API filters to discounted products; the flag check is only a safeguard.
     onSale: (sale?.items ?? []).filter((product) => product.is_on_sale).slice(0, 4),
     content,
   };
@@ -266,7 +266,7 @@ function SaleRail({ products, text }: { products: ProductListItem[]; text: Text 
             </p>
           </div>
           <Link
-            href="/shop?sort=price_low"
+            href="/shop?is_on_sale=true"
             className="nav-link inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-gold"
           >
             {text("sale.link_label")}

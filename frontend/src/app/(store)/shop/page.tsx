@@ -55,7 +55,7 @@ function toProductQuery(searchParams: SearchParams): ProductQuery {
   const waist = firstValue(searchParams.waist);
   if (waist && Number.isInteger(Number(waist))) query.waist = Number(waist);
 
-  for (const key of ["is_featured", "is_new_arrival"] as const) {
+  for (const key of ["is_featured", "is_new_arrival", "is_on_sale"] as const) {
     if (firstValue(searchParams[key]) === "true") query[key] = true;
   }
 
@@ -150,7 +150,7 @@ export default async function ShopPage({
               />
             </>
           ) : (
-            <EmptyState searchTerm={searchTerm} />
+            <EmptyState searchTerm={searchTerm} onSale={query.is_on_sale === true} />
           )}
         </section>
       </div>
@@ -158,11 +158,11 @@ export default async function ShopPage({
   );
 }
 
-function EmptyState({ searchTerm }: { searchTerm: string | undefined }) {
+function EmptyState({ searchTerm, onSale }: { searchTerm: string | undefined; onSale: boolean }) {
   return (
     <div className="flex flex-col items-center py-20 text-center">
       <SearchX className="size-8 text-line-strong" aria-hidden />
-      <h2 className="mt-5 font-display text-2xl">Nothing matches those filters</h2>
+      <h2 className="mt-5 font-display text-2xl">{onSale ? "Nothing on sale right now" : "Nothing matches those filters"}</h2>
       <p className="mt-2.5 max-w-sm text-sm text-ink-muted">
         {searchTerm
           ? `We could not find anything for “${searchTerm}”. Try a broader term or clear your filters.`

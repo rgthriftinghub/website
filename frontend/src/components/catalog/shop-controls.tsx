@@ -55,6 +55,7 @@ const FILTER_KEYS = [
   "max_price",
   "is_featured",
   "is_new_arrival",
+  "is_on_sale",
 ] as const;
 
 function useFilterNavigation() {
@@ -352,6 +353,12 @@ function FilterPanelInner({ categories, brands, options }: FilterPanelProps) {
             onClick={() => toggleParam("is_new_arrival", "true")}
           >
             New arrival
+          </Chip>
+          <Chip
+            active={searchParams.get("is_on_sale") === "true"}
+            onClick={() => toggleParam("is_on_sale", "true")}
+          >
+            On sale
           </Chip>
         </div>
       </FilterGroup>

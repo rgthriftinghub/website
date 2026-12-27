@@ -143,6 +143,8 @@ def list_sales(
         .scalars()
         .all()
     )
+    for sale in rows:
+        sale.affected_product_count = sales.affected_product_count(db, sale)
     return list(rows), total
 
 
@@ -154,6 +156,8 @@ def get_sale(db: Session, sale_id: uuid.UUID) -> Sale:
     )
     if sale is None:
         raise NotFoundError("Sale not found")
+    # Transient, like `Product.campaign_price`: read by the API response only.
+    sale.affected_product_count = sales.affected_product_count(db, sale)
     return sale
 
 
@@ -205,14 +209,21 @@ def update_sale(db: Session, sale_id: uuid.UUID, payload: dict, *, actor: User) 
 
     if "targets" in payload and payload["targets"] is not None:
         # Replace wholesale, so the edit screen is declarative rather than additive.
-        sale.targets = _validate_targets(db, payload["targets"])
+        # The old rows are flushed out first: saving an unchanged target would otherwise
+        # insert its replacement before the delete and break `uq_sale_target_unique`.
+        new_targets = _validate_targets(db, payload["targets"])
+        sale.targets = []
+        db.flush()
+        sale.targets = new_targets
         changes["targets"] = [str(t.target_type) for t in sale.targets]
 
     for field in (
         "name", "description", "sale_type", "discount_type", "discount_value",
         "priority", "is_active", "starts_at", "ends_at", "badge_text",
     ):
-        if field in payload and payload[field] is not None:
+        # The optional fields can be cleared, e.g. removing an end date.
+        clearable = field in ("description", "ends_at", "badge_text")
+        if field in payload and (payload[field] is not None or clearable):
             setattr(sale, field, payload[field])
 
     if "name" in changes and payload.get("slug"):

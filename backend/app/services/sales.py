@@ -40,7 +40,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Iterable, Sequence
 
-from sqlalchemy import Select, and_, or_, select
+from sqlalchemy import ColumnElement, Select, and_, false, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.timezones import utc_now
@@ -139,6 +139,46 @@ def sales_for_products(db: Session, products: Sequence[Product]) -> list[Sale]:
         Sale.id.in_(select(SaleTarget.sale_id).where(or_(*relevant)))
     )
     return list(db.execute(stmt).unique().scalars().all())
+
+
+def on_sale_condition() -> ColumnElement[bool]:
+    """SQL predicate: this product is discounted right now.
+
+    True for a manual `sale_price` below the regular price, or when a live campaign
+    that lowers the price covers the product. Uses the same time window as
+    `active_sales_query`, so listings filtered by it follow campaigns on their own.
+    """
+    now = utc_now()
+    campaign = (
+        select(SaleTarget.id)
+        .join(Sale, Sale.id == SaleTarget.sale_id)
+        .where(
+            Sale.is_active.is_(True),
+            Sale.starts_at <= now,
+            or_(Sale.ends_at.is_(None), Sale.ends_at > now),
+            or_(
+                SaleTarget.target_type == SaleTargetType.STORE,
+                SaleTarget.product_id == Product.id,
+                SaleTarget.category_id == Product.category_id,
+                SaleTarget.subcategory_id == Product.subcategory_id,
+                SaleTarget.brand_id == Product.brand_id,
+            ),
+            or_(
+                and_(
+                    Sale.discount_type != DiscountType.CUSTOM_PRICE,
+                    Sale.discount_value > 0,
+                ),
+                and_(
+                    Sale.discount_type == DiscountType.CUSTOM_PRICE,
+                    Sale.discount_value < Product.regular_price,
+                ),
+            ),
+        )
+        .correlate(Product)
+        .exists()
+    )
+    manual = func.coalesce(Product.sale_price < Product.regular_price, false())
+    return or_(manual, campaign)
 
 
 def _matches(target: SaleTarget, product: Product) -> bool:
@@ -329,8 +369,6 @@ def affected_product_count(db: Session, sale: Sale) -> int:
                 conditions.append(Product.brand_id == target.brand_id)
     if not conditions:
         return 0
-
-    from sqlalchemy import func
 
     return db.execute(
         select(func.count())

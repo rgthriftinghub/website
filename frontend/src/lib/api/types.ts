@@ -508,6 +508,7 @@ export interface ProductQuery {
   fabric?: string;
   is_featured?: boolean;
   is_new_arrival?: boolean;
+  is_on_sale?: boolean;
   min_price?: string | number;
   max_price?: string | number;
   size?: string;
