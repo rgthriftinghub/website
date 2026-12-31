@@ -13,7 +13,7 @@ import {
   Plus,
   Truck,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { AddressForm } from "@/components/checkout/address-form";
 import { errorMessage, useStore } from "@/components/providers/store-provider";
@@ -35,6 +35,7 @@ import type {
   PaymentMethod,
 } from "@/lib/api/types";
 import { formatPrice } from "@/lib/format";
+import { trackProducts } from "@/lib/pixel";
 import { cn } from "@/lib/utils";
 
 const PAYMENT_COPY: Record<
@@ -250,6 +251,14 @@ export function CheckoutView() {
       })
       .catch(() => setAddresses([]));
   }, [user, isLoading]);
+
+  // Once per visit to checkout, as soon as the bag has loaded.
+  const checkoutTracked = useRef(false);
+  useEffect(() => {
+    if (checkoutTracked.current || isLoading || !cart?.items.length) return;
+    checkoutTracked.current = true;
+    trackProducts("InitiateCheckout", cart.items.map((item) => item.product_id), Number(cart.total));
+  }, [cart, isLoading]);
 
   async function handleGuestOrder(event?: React.FormEvent<HTMLFormElement>) {
     event?.preventDefault();

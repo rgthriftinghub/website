@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { TrackViewContent } from "@/components/analytics/track-view-content";
 import { ProductGallery } from "@/components/catalog/product-gallery";
 import { ProductReviews } from "@/components/catalog/product-reviews";
 import { VariantPicker } from "@/components/catalog/variant-picker";
@@ -20,6 +21,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ProductPage({ params }: Props) {
   const { slug } = await params; const product = await load(slug);
   return <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <TrackViewContent productId={product.id} price={product.effective_price} />
     <Link href="/shop" className="text-xs font-semibold uppercase tracking-wider text-ink-muted hover:text-ink">← Shop</Link>
     <div className="mt-6 grid gap-8 lg:grid-cols-2 lg:gap-12">
       <ProductGallery images={product.images} productName={product.name} discountPercent={product.discount_percent} isNewArrival={product.is_new_arrival} />

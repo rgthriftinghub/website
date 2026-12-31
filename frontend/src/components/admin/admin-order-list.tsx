@@ -295,6 +295,7 @@ export function AdminOrderList() {
                       </Link>
                       <p className="mt-0.5 text-[11px] text-stone">
                         {PAYMENT_METHOD_LABELS[order.payment_method]}
+                        {order.from_meta ? " · via Facebook/Instagram" : ""}
                       </p>
                     </td>
                     <td className="px-4 py-3">

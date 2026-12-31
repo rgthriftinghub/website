@@ -27,6 +27,8 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ.setdefault("SECRET_KEY", "test-application-secret-0123456789abcdef")
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-signing-secret-0123456789abcdef")
 os.environ.setdefault("ENVIRONMENT", "development")
+# A real token in a local .env must never send test orders to Meta.
+os.environ["META_CAPI_TOKEN"] = ""
 os.environ.setdefault("CORS_ORIGINS", "http://localhost:3000")
 
 from sqlalchemy import create_engine, text  # noqa: E402

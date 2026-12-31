@@ -227,6 +227,8 @@ class OrderCustomerSummary(BaseModel):
 
 class OrderAdminSummary(OrderSummary):
     customer: OrderCustomerSummary
+    # Opened the shop from Facebook or Instagram before ordering.
+    from_meta: bool = False
 
 
 class OrderAdminRead(OrderRead):
@@ -234,6 +236,7 @@ class OrderAdminRead(OrderRead):
 
     customer: OrderCustomerSummary
     internal_note: str | None
+    from_meta: bool = False
 
 
 # ----------------------------------------------------------- status + returns

@@ -110,6 +110,15 @@ class Settings(BaseSettings):
     whatsapp_api_url: str | None = None
     whatsapp_sender: str | None = None
 
+    # ---- meta conversions api -------------------------------------------
+    # Server-side Purchase events. Off until META_CAPI_TOKEN is set. The pixel id
+    # is public and must match frontend/src/components/analytics/meta-pixel.tsx.
+    meta_pixel_id: str = "1115582238192556"
+    meta_capi_token: str | None = None
+    meta_api_version: str = "v27.0"
+    # Set only while checking Events Manager > Test Events, then remove.
+    meta_test_event_code: str | None = None
+
     # ---- courier --------------------------------------------------------
     # "manual" means staff enter tracking numbers from the courier's portal.
     courier_provider: str = "manual"

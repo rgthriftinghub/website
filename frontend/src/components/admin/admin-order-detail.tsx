@@ -173,6 +173,11 @@ export function AdminOrderDetail({ orderId }: { orderId: string }) {
             <OrderStatusPill status={order.order_status} />
             <PaymentStatusPill status={order.payment_status} />
           </div>
+          {order.from_meta ? (
+            <p className="mt-2 text-xs text-stone">
+              Came from a Facebook or Instagram link (ad or post).
+            </p>
+          ) : null}
         </div>
         <div className="text-right">
           <p className="font-display text-3xl">{formatPrice(order.total_amount)}</p>
