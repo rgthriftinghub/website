@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -139,11 +140,37 @@ export function useStore(): StoreState {
   return context;
 }
 
+/** A promise that opens once, for actions that must wait for the first load. */
+function createGate(): { opened: Promise<void>; open: () => void } {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [cart, setCart] = useState<Cart | null>(null);
   const [wishlistIds, setWishlistIds] = useState<Set<string>>(new Set());
+
+  // Until the first session check finishes, `user`, the bag, and the wishlist
+  // are unknown. A tap in that window must wait: acting at once would treat a
+  // signed-in shopper as a guest, and the load would then overwrite the result.
+  // The refs give a waiting action the loaded values, not those it closed over.
+  const [firstLoad] = useState(createGate);
+  const userRef = useRef<User | null>(null);
+  const wishlistRef = useRef<Set<string>>(new Set());
+
+  const applyUser = useCallback((next: User | null) => {
+    userRef.current = next;
+    setUser(next);
+  }, []);
+  const applyWishlist = useCallback((next: Set<string>) => {
+    wishlistRef.current = next;
+    setWishlistIds(next);
+  }, []);
 
   const loadCustomerData = useCallback(async () => {
     const [cartResult, wishlistResult] = await Promise.allSettled([
@@ -151,15 +178,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       commerce.getWishlistIds(),
     ]);
     setCart(cartResult.status === "fulfilled" ? cartResult.value : null);
-    setWishlistIds(
+    applyWishlist(
       wishlistResult.status === "fulfilled" ? new Set(wishlistResult.value) : new Set()
     );
-  }, []);
+  }, [applyWishlist]);
 
   const refreshSession = useCallback(async () => {
     try {
       const signedIn = await getCurrentUser();
-      setUser(signedIn);
+      applyUser(signedIn);
       const guests = guestWishlistIds();
       const failed = (await Promise.all([...guests].map(async (id) =>
         (await commerce.addToWishlist(id).then(() => false).catch(() => true)) ? id : null
@@ -170,13 +197,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       await loadCustomerData();
     } catch {
       // Keep anonymous wishlist selections and the bag in browser storage.
-      setUser(null);
+      applyUser(null);
       setCart(await priceGuestBag().catch(() => null));
-      setWishlistIds(guestWishlistIds());
+      applyWishlist(guestWishlistIds());
     } finally {
       setIsLoading(false);
     }
-  }, [loadCustomerData]);
+  }, [loadCustomerData, applyUser, applyWishlist]);
 
   // The initial load runs as a guarded promise chain rather than calling the
   // async `refreshSession` directly, so no state is set after unmount and the
@@ -186,7 +213,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     getCurrentUser()
       .then(async (signedIn) => {
         if (cancelled) return;
-        setUser(signedIn);
+        applyUser(signedIn);
         const guests = guestWishlistIds();
         const failed = (await Promise.all([...guests].map(async (id) =>
           (await commerce.addToWishlist(id).then(() => false).catch(() => true)) ? id : null
@@ -198,18 +225,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })
       .catch(async () => {
         if (cancelled) return;
-        setUser(null);
-        setWishlistIds(guestWishlistIds());
+        applyUser(null);
+        applyWishlist(guestWishlistIds());
         const guestCart = await priceGuestBag().catch(() => null);
         if (!cancelled) setCart(guestCart);
       })
       .finally(() => {
-        if (!cancelled) setIsLoading(false);
+        if (cancelled) return;
+        setIsLoading(false);
+        firstLoad.open();
       });
     return () => {
       cancelled = true;
     };
-  }, [loadCustomerData]);
+  }, [loadCustomerData, applyUser, applyWishlist, firstLoad]);
 
   const refreshCart = useCallback(async () => {
     try {
@@ -224,7 +253,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // the browser bag and re-price it on the server.
   const addToCart = useCallback(
     async (variantId: string, quantity = 1) => {
-      if (user) {
+      await firstLoad.opened;
+      if (userRef.current) {
         setCart(await commerce.addToCart(variantId, quantity));
         return;
       }
@@ -243,7 +273,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       writeGuestBag(lines);
       setCart(priced);
     },
-    [user]
+    [firstLoad]
   );
 
   const updateCartItem = useCallback(
@@ -290,29 +320,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const toggleWishlist = useCallback(
     async (productId: string): Promise<boolean> => {
-      const saved = wishlistIds.has(productId);
-      if (!user) {
-        const next = new Set(wishlistIds);
-        if (saved) next.delete(productId);
-        else if (next.size < 50) next.add(productId);
-        localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify([...next]));
-        setWishlistIds(next);
-        return !saved;
+      // What the shopper asked for, judged by the heart they saw when tapping.
+      const save = !wishlistIds.has(productId);
+      await firstLoad.opened;
+      if (wishlistRef.current.has(productId) === save) return save;
+
+      if (userRef.current) {
+        if (save) await commerce.addToWishlist(productId);
+        else await commerce.removeFromWishlist(productId);
       }
-      if (saved) {
-        await commerce.removeFromWishlist(productId);
-      } else {
-        await commerce.addToWishlist(productId);
-      }
-      setWishlistIds((current) => {
-        const next = new Set(current);
-        if (saved) next.delete(productId);
-        else next.add(productId);
-        return next;
-      });
-      return !saved;
+      const next = new Set(wishlistRef.current);
+      if (!save) next.delete(productId);
+      else if (userRef.current || next.size < 50) next.add(productId);
+      if (!userRef.current) localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify([...next]));
+      applyWishlist(next);
+      return save;
     },
-    [user, wishlistIds]
+    [wishlistIds, firstLoad, applyWishlist]
   );
 
   const isWishlisted = useCallback(
@@ -325,10 +349,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // way, so the UI must not keep showing a signed-in bag.
     await logout().catch(() => undefined);
     localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify([...wishlistIds].slice(0, 50)));
-    setUser(null);
+    applyUser(null);
     setCart(await priceGuestBag().catch(() => null));
-    setWishlistIds(new Set(wishlistIds));
-  }, [wishlistIds]);
+    applyWishlist(new Set(wishlistIds));
+  }, [wishlistIds, applyUser, applyWishlist]);
 
   const value = useMemo<StoreState>(
     () => ({
