@@ -453,11 +453,14 @@ export interface OrderCustomer {
 
 export interface AdminOrderSummary extends OrderSummary {
   customer: OrderCustomer;
+  /** Opened the shop from Facebook or Instagram (ad or post) before ordering. */
+  from_meta: boolean;
 }
 
 export interface AdminOrder extends Order {
   customer: OrderCustomer;
   internal_note: string | null;
+  from_meta: boolean;
 }
 
 export interface AdminReturnRequest extends ReturnRequest {

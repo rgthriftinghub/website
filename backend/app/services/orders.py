@@ -154,7 +154,8 @@ def _initial_payment_status(method: PaymentMethod) -> PaymentStatus:
 
 
 def place_order(
-    db: Session, user: User, payload: CheckoutRequest, *, background_tasks: Any = None
+    db: Session, user: User, payload: CheckoutRequest, *, background_tasks: Any = None,
+    fbclid: str | None = None,
 ) -> Order:
     """Create an order from the user's cart, atomically.
 
@@ -173,6 +174,7 @@ def place_order(
         payload=payload,
         cart=cart,
         background_tasks=background_tasks,
+        fbclid=fbclid,
     )
 
 
@@ -182,6 +184,7 @@ def place_guest_order(
     *,
     user: User | None = None,
     background_tasks: Any = None,
+    fbclid: str | None = None,
 ) -> Order:
     """Create an order from a browser-held bag, with no account required.
 
@@ -222,6 +225,7 @@ def place_guest_order(
         address_snapshot=snapshot,
         payload=payload,
         background_tasks=background_tasks,
+        fbclid=fbclid,
     )
 
 
@@ -236,6 +240,7 @@ def _create_order_from_lines(
     payload: CheckoutRequest | GuestCheckoutRequest,
     cart: Cart | None = None,
     background_tasks: Any = None,
+    fbclid: str | None = None,
 ) -> Order:
     """Shared authoritative stock, price, payment, and order transaction."""
     if not lines:
@@ -322,6 +327,7 @@ def _create_order_from_lines(
         shipping_amount=totals.shipping_amount,
         total_amount=totals.total_amount,
         customer_note=payload.customer_note,
+        fbclid=fbclid,
     )
     db.add(order)
     if coupon is not None:

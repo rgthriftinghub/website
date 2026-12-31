@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ProductVariant } from "@/lib/api/types";
 import { formatPrice } from "@/lib/format";
+import { trackProducts } from "@/lib/pixel";
 import { cn } from "@/lib/utils";
 
 /**
@@ -61,6 +62,7 @@ export function VariantPicker({
     try {
       await addToCart(buyable.id, quantity);
       setStatus("added");
+      trackProducts("AddToCart", [productId], Number(displayPrice) * quantity);
       // Revert the confirmation so the button is reusable for another size.
       setTimeout(() => setStatus("idle"), 2500);
     } catch (caught) {

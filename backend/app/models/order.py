@@ -117,6 +117,10 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Staff-only; never serialised to a customer response model.
     internal_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Click id Meta adds to links opened from Facebook or Instagram (ads and
+    # ordinary posts alike). Staff-only.
+    fbclid: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
     cancelled_at: Mapped[Any | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     user: Mapped[User | None] = relationship(lazy="joined")
@@ -146,6 +150,10 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     @property
     def item_count(self) -> int:
         return sum(item.quantity for item in self.items)
+
+    @property
+    def from_meta(self) -> bool:
+        return self.fbclid is not None
 
     @property
     def customer(self) -> User | dict[str, object | None]:

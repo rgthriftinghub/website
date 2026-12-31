@@ -12,7 +12,7 @@ from app.payments.service import selectable_methods
 from app.models.user import User
 from app.schemas.cart import CartRead, GuestCartPreviewRequest
 from app.schemas.order import CheckoutConfig, CheckoutRequest, GuestCheckoutRequest, OrderRead
-from app.services import cart as cart_service, orders as order_service
+from app.services import cart as cart_service, meta_capi, orders as order_service
 
 router = APIRouter()
 
@@ -53,6 +53,7 @@ def read_checkout_config(db: Session = Depends(get_db)) -> CheckoutConfig:
 )
 def place_order(
     payload: CheckoutRequest,
+    request: Request,
     background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -63,7 +64,10 @@ def place_order(
     under row locks, and the bag is emptied — all in one transaction that rolls
     back completely on any failure. The request body carries no monetary value.
     """
-    order = order_service.place_order(db, user, payload, background_tasks=background_tasks)
+    order = order_service.place_order(
+        db, user, payload, background_tasks=background_tasks, fbclid=meta_capi.click_id(request)
+    )
+    meta_capi.queue_purchase(order, request, background_tasks)
     return OrderRead.model_validate(order)
 
 
@@ -94,6 +98,11 @@ def place_guest_order(
     if user is None:
         limit_guest_checkout(request)
     order = order_service.place_guest_order(
-        db, payload, user=user, background_tasks=background_tasks
+        db,
+        payload,
+        user=user,
+        background_tasks=background_tasks,
+        fbclid=meta_capi.click_id(request),
     )
+    meta_capi.queue_purchase(order, request, background_tasks)
     return OrderRead.model_validate(order)

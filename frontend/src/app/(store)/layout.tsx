@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { connection } from "next/server";
 
+import { AdClickCapture } from "@/components/analytics/ad-click-capture";
 import { MetaPixel } from "@/components/analytics/meta-pixel";
 import { StoreShell } from "@/components/layout/store-shell";
 
@@ -21,6 +22,7 @@ export default async function StoreLayout({ children }: { children: ReactNode })
   return (
     <>
       <MetaPixel />
+      <AdClickCapture />
       <StoreShell>{children}</StoreShell>
     </>
   );

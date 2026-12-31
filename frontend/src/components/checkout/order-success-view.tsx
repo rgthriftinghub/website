@@ -11,6 +11,7 @@ import { ButtonLink } from "@/components/ui/button";
 import { LAST_ORDER_KEY, getCheckoutConfig, getMyOrder, myInvoiceUrl } from "@/lib/api/commerce";
 import type { CheckoutConfig, Order } from "@/lib/api/types";
 import { formatPrice } from "@/lib/format";
+import { trackPurchase } from "@/lib/pixel";
 
 const PAYMENT_INSTRUCTIONS: Record<string, string> = {
   COD: "Please have the exact amount ready for the courier when your parcel arrives.",
@@ -49,7 +50,9 @@ export function OrderSuccessView({ orderNumber }: { orderNumber: string }) {
         return getMyOrder(orderNumber);
       })
       .then((found) => {
-        if (!cancelled) setOrder(found);
+        if (cancelled) return;
+        setOrder(found);
+        trackPurchase(found);
       })
       .catch((caught: unknown) => {
         if (cancelled) return;
