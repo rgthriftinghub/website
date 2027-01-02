@@ -220,7 +220,7 @@ def place_guest_order(
         db,
         [(by_id[line.product_variant_id], line.quantity) for line in payload.items],
         user_id=user.id if user is not None else None,
-        contact_email=str(payload.contact_email).strip().lower(),
+        contact_email=str(payload.contact_email).lower() if payload.contact_email else None,
         contact_phone=address.phone,
         address_snapshot=snapshot,
         payload=payload,

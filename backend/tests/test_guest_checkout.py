@@ -2,11 +2,13 @@
 
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select
 
 from app.models.order import Order
 from app.notifications import templates
 from app.services import notifications
+from app.services.invoices import render_invoice_pdf
 from tests import factories
 from tests.conftest import create_user, sign_in
 from app.models.enums import UserRole
@@ -69,11 +71,30 @@ def test_guest_places_order_without_token_and_emails_go_out(client, db):
     assert context["shipping_amount"] == "PKR 250"
 
 
-def test_guest_order_requires_email_and_valid_fields(client, db):
+@pytest.mark.parametrize("email", ["missing", None, "", "   "])
+def test_guest_order_without_email(client, db, email):
     _, variant = factories.make_shop_setup(db)
-    no_email = _payload(variant.id)
-    no_email.pop("contact_email")
-    assert client.post("/api/v1/checkout/guest", json=no_email).status_code == 422
+    payload = _payload(variant.id, contact_email=email)
+    if email == "missing":
+        payload.pop("contact_email")
+    recorder = Recorder()
+    notifications.set_notification_service(recorder)
+    try:
+        response = client.post("/api/v1/checkout/guest", json=payload)
+    finally:
+        notifications.set_notification_service(None)
+    assert response.status_code == 201, response.text
+    assert response.json()["contact_email"] is None
+    order = db.scalar(select(Order).where(Order.order_number == response.json()["order_number"]))
+    assert order.contact_email is None
+    # Nothing to send the customer, but the shop still hears about the order.
+    assert [to for _, to, _ in recorder.sent] == [""]
+    assert len(recorder.staff) == 1
+    assert render_invoice_pdf(order).startswith(b"%PDF")
+
+
+def test_guest_order_rejects_invalid_fields(client, db):
+    _, variant = factories.make_shop_setup(db)
     assert client.post(
         "/api/v1/checkout/guest", json=_payload(variant.id, contact_email="not-an-email")
     ).status_code == 422

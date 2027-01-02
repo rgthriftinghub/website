@@ -3,10 +3,10 @@ import { Mail, MapPin, Phone } from "lucide-react";
 
 import { Logo } from "@/components/brand/logo";
 import type { Category } from "@/lib/api/types";
+import { STORE_EMAIL, STORE_WHATSAPP, STORE_WHATSAPP_URL } from "@/lib/store";
 
 const HELP_LINKS = [
-  // Only the tracker is a real destination so far; the rest point at the shop
-  // until those pages exist, rather than 404ing.
+  // The size guide points at the shop until that page exists.
   { label: "Track Your Order", href: "/track-order" },
   { label: "Size & Fit Guide", href: "/shop" },
   { label: "Shop by Condition", href: "/condition" },
@@ -95,11 +95,20 @@ export function Footer({ categories }: { categories: Category[] }) {
               </li>
               <li className="flex gap-2.5">
                 <Phone className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
-                +92 311 4700089
+                <a
+                  className="transition-colors hover:text-paper"
+                  href={STORE_WHATSAPP_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  WhatsApp {STORE_WHATSAPP}
+                </a>
               </li>
               <li className="flex gap-2.5">
                 <Mail className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
-                hello@rgthriftinghub.pk
+                <a className="transition-colors hover:text-paper" href={`mailto:${STORE_EMAIL}`}>
+                  {STORE_EMAIL}
+                </a>
               </li>
               <li className="flex gap-2.5">
                 <svg

@@ -365,7 +365,8 @@ export function OrderDetailView({ orderNumber }: { orderNumber: string }) {
                     Not right?
                   </h2>
                   <p className="mt-2 text-sm text-ink-muted">
-                    You can request a return or an exchange on a delivered order.
+                    Ask for an exchange within 3 days of delivery. If the item is wrong or damaged, tell us
+                    within 48 hours and send photos on WhatsApp.
                   </p>
                   <Button
                     variant="secondary"
@@ -374,7 +375,7 @@ export function OrderDetailView({ orderNumber }: { orderNumber: string }) {
                     onClick={() => setShowReturnForm(true)}
                   >
                     <RotateCcw className="size-3.5" aria-hidden />
-                    Request return or exchange
+                    Request an exchange or report a problem
                   </Button>
                 </>
               )}
@@ -475,7 +476,7 @@ export function OrderDetailView({ orderNumber }: { orderNumber: string }) {
           ) : order.order_status === "CANCELLED" ? null : (
             <p className="text-xs leading-relaxed text-stone">
               This order is already on its way, so it can no longer be cancelled here. Contact us
-              or open a return once it arrives.
+              or ask for an exchange once it arrives.
             </p>
           )}
         </aside>
@@ -491,7 +492,7 @@ function ReturnRequestForm({
   orderNumber: string;
   onDone: (updated: boolean) => void;
 }) {
-  const [type, setType] = useState<ReturnRequestType>("RETURN");
+  const [type, setType] = useState<ReturnRequestType>("EXCHANGE");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -516,11 +517,11 @@ function ReturnRequestForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink">
-        Return or exchange
+        Exchange or problem
       </h2>
 
       <div className="flex gap-2">
-        {(["RETURN", "EXCHANGE"] as ReturnRequestType[]).map((option) => (
+        {(["EXCHANGE", "RETURN"] as ReturnRequestType[]).map((option) => (
           <button
             key={option}
             type="button"
@@ -532,7 +533,7 @@ function ReturnRequestForm({
                 : "border border-line-strong px-4 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-ink hover:border-ink"
             }
           >
-            {option === "RETURN" ? "Return" : "Exchange"}
+            {option === "RETURN" ? "Wrong or damaged" : "Exchange"}
           </button>
         ))}
       </div>
@@ -570,8 +571,12 @@ function ReturnRequestForm({
       ) : null}
 
       <p className="text-xs text-stone">
-        Our team will review your request and get in touch. Collection and refunds are arranged
-        manually for now.
+        {type === "EXCHANGE"
+          ? "The item must be unused, with any tags still attached. You pay the courier both ways."
+          : "Send photos to our WhatsApp within 48 hours of delivery. We pay the courier and replace the item, or refund you in full if there is no replacement."}{" "}
+        <Link href="/pages/returns" className="underline hover:text-ink">
+          Exchange policy
+        </Link>
       </p>
 
       <div className="flex gap-2.5">

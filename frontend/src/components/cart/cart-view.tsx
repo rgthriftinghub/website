@@ -136,8 +136,15 @@ export function CartView() {
             </ButtonLink>
 
             <p className="mt-5 border-t border-line pt-4 text-xs leading-relaxed text-stone">
-              Cash on delivery and bank transfer are available at checkout. Delivery charges are
-              calculated from your bag total.
+              {config
+                ? `Delivery is ${formatPrice(config.standard_delivery_charge)}${
+                    config.free_delivery_threshold
+                      ? `, free from ${formatPrice(config.free_delivery_threshold)}`
+                      : ""
+                  }. `
+                : ""}
+              Arrives in 3–5 working days. Cash on delivery and bank transfer are available at
+              checkout.
             </p>
           </div>
         </aside>

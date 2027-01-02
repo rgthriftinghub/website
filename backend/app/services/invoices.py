@@ -32,12 +32,12 @@ GOLD = colors.HexColor("#C39A51")
 MUTED = colors.HexColor("#6B655D")
 LINE = colors.HexColor("#D8D2C6")
 
-# Store details are placeholders until the client supplies registered particulars.
+# Printed on every invoice. Keep in step with frontend/src/lib/store.ts.
 STORE_NAME = "RG Thrifting Hub"
 STORE_LINES = (
     "Lahore, Pakistan",
-    "hello@rgthriftinghub.pk",
-    "+92 300 000 0000",
+    "sales@rgthriftinghub.com",
+    "+92 311 4700089",
 )
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
