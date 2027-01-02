@@ -77,7 +77,7 @@ export function OrderSuccessView({ orderNumber }: { orderNumber: string }) {
         <h1 className="mt-6 font-display text-3xl">Thank you for your order</h1>
         <p className="mt-3 text-sm text-ink-muted">
           Order <span className="font-mono font-semibold text-ink">{orderNumber}</span> has been
-          received. The confirmation was sent to your email.
+          received. Keep this number: you can track your order with it and your phone number.
         </p>
         <div className="mt-8 flex justify-center gap-2.5">
           <ButtonLink href="/track-order">Track your order</ButtonLink>

@@ -272,7 +272,7 @@ export function CheckoutView() {
     try {
       const order: Order = await placeGuestOrder({
         items,
-        contact_email: guest.email.trim(),
+        contact_email: guest.email.trim() || undefined,
         delivery: {
           full_name: guest.full_name.trim(),
           phone: guest.phone.trim(),
@@ -398,6 +398,7 @@ export function CheckoutView() {
                 <GuestField
                   label="Email"
                   type="email"
+                  required={false}
                   autoComplete="email"
                   maxLength={320}
                   value={guest.email}
@@ -415,7 +416,7 @@ export function CheckoutView() {
                 />
               </div>
               <p className="mt-2 text-xs text-stone">
-                Your order confirmation is emailed here. No account needed.{" "}
+                Add an email if you want the order confirmation sent to you. No account needed.{" "}
                 <Link href="/account?next=%2Fcheckout" className="underline hover:text-ink">
                   Have an account? Sign in
                 </Link>
@@ -572,7 +573,7 @@ export function CheckoutView() {
                     ? "Free on this order."
                     : `${formatPrice(cart.delivery_amount)} for this order.`}
                   {config?.free_delivery_threshold
-                    ? ` Free above ${formatPrice(config.free_delivery_threshold)}.`
+                    ? ` Free from ${formatPrice(config.free_delivery_threshold)}.`
                     : ""}
                 </p>
               </div>
@@ -743,6 +744,13 @@ export function CheckoutView() {
             <p className="mt-4 flex items-start gap-2 text-xs leading-relaxed text-stone">
               <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
               Nothing is charged online. Your total is confirmed by our team before dispatch.
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-stone">
+              Exchange only, no returns or refunds for change of mind. Wrong or damaged item? Tell us
+              within 48 hours.{" "}
+              <Link href="/pages/returns" target="_blank" className="underline hover:text-ink">
+                Exchange policy
+              </Link>
             </p>
           </div>
         </aside>

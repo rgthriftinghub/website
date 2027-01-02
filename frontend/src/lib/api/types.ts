@@ -368,7 +368,8 @@ export interface GuestDeliveryInput {
 export interface GuestCheckoutInput {
   items: GuestCartLine[];
   delivery: GuestDeliveryInput;
-  contact_email: string;
+  /** Optional: without it no confirmation email is sent. */
+  contact_email?: string;
   payment_method: PaymentMethod;
   delivery_method?: DeliveryMethod;
   customer_note?: string;
@@ -421,7 +422,7 @@ export interface OrderSummary {
 }
 
 export interface Order extends OrderSummary {
-  contact_email: string;
+  contact_email: string | null;
   contact_phone: string;
   shipping_address_snapshot: AddressSnapshot;
   billing_address_snapshot: AddressSnapshot | null;

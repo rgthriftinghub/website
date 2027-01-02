@@ -114,10 +114,15 @@ class GuestCheckoutRequest(BaseModel):
     delivery: GuestDeliveryDetails
     payment_method: PaymentMethod = PaymentMethod.COD
     delivery_method: DeliveryMethod = DeliveryMethod.STANDARD
-    # Required: the order confirmation is emailed here.
-    contact_email: EmailStr = Field(max_length=320)
+    # Optional: without it no confirmation email is sent to the customer.
+    contact_email: EmailStr | None = Field(default=None, max_length=320)
     customer_note: str | None = Field(default=None, max_length=1000)
     coupon_code: str | None = Field(default=None, max_length=40)
+
+    @field_validator("contact_email", mode="before")
+    @classmethod
+    def blank_email_is_none(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("payment_method")
     @classmethod

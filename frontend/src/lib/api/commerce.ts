@@ -92,8 +92,8 @@ export function deleteAddress(id: string): Promise<void> {
 }
 
 // ------------------------------------------------------------------ checkout
-export function getCheckoutConfig(): Promise<CheckoutConfig> {
-  return apiRequest<CheckoutConfig>("/checkout/config");
+export function getCheckoutConfig(revalidate?: number): Promise<CheckoutConfig> {
+  return apiRequest<CheckoutConfig>("/checkout/config", { revalidate });
 }
 
 export function placeOrder(payload: CheckoutInput): Promise<Order> {
