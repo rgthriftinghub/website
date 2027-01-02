@@ -2,12 +2,12 @@
 
 import { Check, Loader2, ShoppingBag } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { WishlistButton } from "@/components/catalog/wishlist-button";
 import { errorMessage, useStore } from "@/components/providers/store-provider";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import type { ProductVariant } from "@/lib/api/types";
 import { formatPrice } from "@/lib/format";
 import { trackProducts } from "@/lib/pixel";
@@ -19,6 +19,9 @@ import { cn } from "@/lib/utils";
  * A sold-out variant is disabled on its own; the product stays selectable and
  * every other size remains choosable. Only when no variant has stock does the
  * add-to-bag control itself become unavailable.
+ *
+ * On phones a bar at the bottom repeats the button while the main one is off
+ * screen, so the product can be bought without scrolling to find it.
  */
 export function VariantPicker({
   variants,
@@ -46,6 +49,27 @@ export function VariantPicker({
   const [quantity, setQuantity] = useState(1);
   const [status, setStatus] = useState<"idle" | "saving" | "added">("idle");
   const [error, setError] = useState<string | null>(null);
+  // Stays set after the button resets, so the way to the bag does not vanish.
+  const [inBag, setInBag] = useState(false);
+  const [sizeChosen, setSizeChosen] = useState(false);
+  const [showBar, setShowBar] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const button = buttonRef.current;
+    if (!button) return;
+    const footer = document.querySelector("footer");
+    const onScreen = new Map<Element, boolean>();
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) onScreen.set(entry.target, entry.isIntersecting);
+      // Hidden over the footer too, so it never covers the contact details.
+      setShowBar(![...onScreen.values()].some(Boolean));
+    });
+    observer.observe(button);
+    if (footer) observer.observe(footer);
+    return () => observer.disconnect();
+  }, []);
 
   const selected = grouped.find((variant) => variant.id === selectedId) ?? null;
   const anyInStock = active.some((variant) => variant.in_stock);
@@ -54,6 +78,8 @@ export function VariantPicker({
   const buyable = selected ?? fallbackVariant;
   const maxQuantity = Math.min(buyable?.quantity ?? 1, 10);
   const displayPrice = buyable?.price_override ?? productPrice;
+  // With several sizes to pick from, the bar must not add one nobody chose.
+  const mustChoose = !sizeChosen && grouped.filter((variant) => variant.in_stock).length > 1;
 
   async function handleAdd() {
     if (!buyable) return;
@@ -62,6 +88,7 @@ export function VariantPicker({
     try {
       await addToCart(buyable.id, quantity);
       setStatus("added");
+      setInBag(true);
       trackProducts("AddToCart", [productId], Number(displayPrice) * quantity);
       // Revert the confirmation so the button is reusable for another size.
       setTimeout(() => setStatus("idle"), 2500);
@@ -72,7 +99,7 @@ export function VariantPicker({
   }
 
   return (
-    <div className="border-t border-line pt-6">
+    <div ref={pickerRef} className="scroll-mt-28">
       {grouped.length > 0 ? (
         <>
           <div className="flex items-center justify-between">
@@ -102,6 +129,8 @@ export function VariantPicker({
                   aria-label={`${variant.label}${soldOut ? " — out of stock" : ""}`}
                   onClick={() => {
                     setSelectedId(variant.id);
+                    setSizeChosen(true);
+                    setInBag(false);
                     setQuantity(1);
                     setError(null);
                   }}
@@ -128,20 +157,21 @@ export function VariantPicker({
             })}
           </div>
 
-          <div className="mt-3 min-h-5 text-xs">
-            {selected ? (
-              <p className="text-ink-muted">
+          {/* "Only N left" above already covers a low-stock size. */}
+          {selected ? (
+            !selected.is_low_stock || selected.price_override ? (
+              <p className="mt-3 text-xs text-ink-muted">
                 {selected.label} · {selected.quantity} in stock
                 {selected.price_override ? ` · ${formatPrice(selected.price_override)}` : ""}
               </p>
-            ) : anyInStock ? (
-              <p className="text-gold-deep">
-                Select an available {groupLabel.toLowerCase()} to continue
-              </p>
-            ) : (
-              <p className="text-danger">Every size is currently sold out</p>
-            )}
-          </div>
+            ) : null
+          ) : anyInStock ? (
+            <p className="mt-3 text-xs text-gold-deep">
+              Select an available {groupLabel.toLowerCase()} to continue
+            </p>
+          ) : (
+            <p className="mt-3 text-xs text-danger">Every size is currently sold out</p>
+          )}
 
           {grouped.some((variant) => !variant.in_stock) ? (
             <p className="mt-1 text-xs text-stone">
@@ -192,7 +222,7 @@ export function VariantPicker({
         </p>
       ) : null}
 
-      <div className="mt-5 flex gap-2.5">
+      <div ref={buttonRef} className="mt-4 flex gap-2.5">
         <Button
           size="lg"
           className="flex-1"
@@ -223,17 +253,61 @@ export function VariantPicker({
         />
       </div>
 
-      <div className="mt-3 min-h-5 text-xs">
-        {status === "added" ? (
+      {inBag ? (
+        <p className="mt-3 text-sm">
           <Link href="/cart" className="font-semibold text-gold-deep hover:text-ink">
             View bag and check out →
           </Link>
-        ) : (
-          <p className="text-stone">
-            Price shown: {formatPrice(displayPrice)}. Cash on delivery and bank transfer available.
-          </p>
-        )}
-      </div>
+        </p>
+      ) : null}
+
+      {showBar && buyable ? (
+        <div
+          role="region"
+          aria-label="Quick add to bag"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden"
+        >
+          {error ? (
+            <p role="alert" className="mb-2 text-xs text-danger">
+              {error}
+            </p>
+          ) : null}
+          <div className="flex items-center gap-4">
+            <div className="min-w-0">
+              <p className="font-semibold text-ink">{formatPrice(displayPrice)}</p>
+              <p className="truncate text-xs text-ink-muted">
+                {mustChoose
+                  ? `Choose a ${groupLabel.toLowerCase()}`
+                  : selected
+                    ? `${groupLabel} ${waistVariants.length > 0 ? selected.waist : selected.size}`
+                    : "One size"}
+              </p>
+            </div>
+            {mustChoose ? (
+              <Button
+                size="lg"
+                className="flex-1"
+                onClick={() => pickerRef.current?.scrollIntoView({ behavior: "smooth" })}
+              >
+                Choose {groupLabel}
+              </Button>
+            ) : inBag ? (
+              <ButtonLink href="/cart" size="lg" className="flex-1">
+                View bag
+              </ButtonLink>
+            ) : (
+              <Button
+                size="lg"
+                className="flex-1"
+                onClick={handleAdd}
+                disabled={status === "saving"}
+              >
+                {status === "saving" ? "Adding…" : "Add to bag"}
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

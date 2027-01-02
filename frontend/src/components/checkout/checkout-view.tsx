@@ -358,7 +358,10 @@ export function CheckoutView() {
     );
   }
 
-  const methods = config?.payment_methods ?? ["COD", "BANK_TRANSFER"];
+  // Cash on delivery first: it is how nearly every customer pays.
+  const methods = [...(config?.payment_methods ?? (["COD", "BANK_TRANSFER"] as PaymentMethod[]))].sort(
+    (a, b) => Number(b === "COD") - Number(a === "COD")
+  );
   const blocked = cart.has_unavailable_items;
 
   return (
@@ -396,15 +399,6 @@ export function CheckoutView() {
             <Section step={1} title="Contact information">
               <div className="grid gap-4 sm:grid-cols-2">
                 <GuestField
-                  label="Email"
-                  type="email"
-                  required={false}
-                  autoComplete="email"
-                  maxLength={320}
-                  value={guest.email}
-                  onChange={setGuestField("email")}
-                />
-                <GuestField
                   label="Phone"
                   type="tel"
                   autoComplete="tel"
@@ -413,6 +407,15 @@ export function CheckoutView() {
                   maxLength={32}
                   value={guest.phone}
                   onChange={setGuestField("phone")}
+                />
+                <GuestField
+                  label="Email"
+                  type="email"
+                  required={false}
+                  autoComplete="email"
+                  maxLength={320}
+                  value={guest.email}
+                  onChange={setGuestField("email")}
                 />
               </div>
               <p className="mt-2 text-xs text-stone">
